@@ -1,0 +1,1701 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>miniwx</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<script defer id="figures" src="assets/figures.js"></script>
+<script defer src="assets/katex/katex.min.js"></script>
+<script defer src="assets/katex/auto-render.min.js" onload="renderMathInElement(document.body, {delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}], throwOnError: false})"></script>
+<template id="font-preloads">
+<link rel="preload" href="assets/fonts/fredoka-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/open-sans-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/ibm-plex-mono-latin-400.woff2" as="font" type="font/woff2" crossorigin>
+</template>
+<script>
+// Local fonts work through @font-face, but file:// blocks cross-origin preloads.
+if (location.protocol !== "file:") document.head.append(document.getElementById("font-preloads").content);
+</script>
+<style>
+  /* Self-hosted fonts under the SIL Open Font License (assets/fonts/OFL-*.txt). */
+  @font-face { font-family: "Open Sans"; src: url(assets/fonts/open-sans-latin-wght.woff2) format("woff2"); font-weight: 300 800; font-display: block; }
+  @font-face { font-family: Fredoka; src: url(assets/fonts/fredoka-latin-wght.woff2) format("woff2"); font-weight: 300 700; font-display: block; unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+  @font-face { font-family: Inter; src: url(assets/fonts/inter-greek-wght.woff2) format("woff2"); font-weight: 100 900; font-display: block; unicode-range: U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF; }
+  @font-face { font-family: "IBM Plex Mono"; src: url(assets/fonts/ibm-plex-mono-latin-400.woff2) format("woff2"); font-weight: 400; font-display: block; }
+  @font-face { font-family: "IBM Plex Mono"; src: url(assets/fonts/ibm-plex-mono-latin-500.woff2) format("woff2"); font-weight: 500; font-display: block; }
+
+  /* Layout: one 68ch column, left-aligned; rules divide sections; data sits in mono tables. */
+  :root {
+    --bg: #fcfcfa;
+    --surface: #f3f3ee;
+    --fg: #1b1d19;
+    --muted: #6b7065;
+    --line: #dcdcd2;
+    --accent: #76b900;   /* NVIDIA green: the only green on the page, both themes */
+    --violet: #7a4fd6;
+    --dot: #a8ada0;
+    --grid: #e7e7de;
+
+    --display: Fredoka, "M PLUS Rounded 1c", Nunito, system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --sans: "Open Sans", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+    /* type scale: body 16, small text 14 / 13 / 12 px; svg text in viewBox units (x0.68 on screen) */
+    --t-md: 0.875rem;
+    --t-sm: 0.8125rem;
+    --t-xs: 0.75rem;
+    --u-md: 20.5px;
+    --u-sm: 19px;
+    --u-xs: 17.5px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #121410;
+      --surface: #1b1e18;
+      --fg: #e8e9e3;
+      --muted: #969b8e;
+      --line: #2e322a;
+      --violet: #a98bf5;
+      --dot: #5e6458;
+      --grid: #222620;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #121410;
+    --surface: #1b1e18;
+    --fg: #e8e9e3;
+    --muted: #969b8e;
+    --line: #2e322a;
+    --violet: #a98bf5;
+    --dot: #5e6458;
+    --grid: #222620;
+    color-scheme: dark;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.6;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 32px 72px;
+  }
+  main { max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 60px; }
+  section { display: flex; flex-direction: column; gap: 22px; }
+
+  h1 {
+    font-family: var(--display);
+    font-size: clamp(2.6rem, 9vw, 3.4rem);
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    margin: 0;
+    line-height: 1.1;
+  }
+  h2 {
+    font-family: var(--display);
+    font-size: 1.3rem;
+    line-height: 1.25;
+    font-weight: 500;
+    margin: 0;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    text-wrap: balance;
+  }
+  h3 {
+    font-family: var(--display);
+    font-size: 1.1rem;
+    line-height: 1.25;
+    font-weight: 500;
+    margin: 0;
+    text-wrap: balance;
+  }
+  p { margin: 0; }
+  a { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+  a:hover { border-bottom-color: var(--accent); }
+  a.ref { color: var(--muted); border-bottom: 1px solid currentColor; }
+  a.ref:hover { color: var(--fg); }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+  pre { margin: 0; padding: 14px 16px; background: var(--surface); border-radius: 3px; overflow-x: auto; font-size: var(--t-md); line-height: 1.5; }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  ul.notes { margin: 0; padding-left: 1.25em; display: flex; flex-direction: column; gap: 6px; }
+  code { font-family: var(--mono); font-size: 0.875em; background: var(--surface); padding: 0.1em 0.35em; border-radius: 3px; }
+  .role { font-family: var(--mono); font-size: 0.875em; font-weight: 500; }
+  strong { font-weight: 600; }
+
+  /* masthead: three mono lines at one size, told apart by colour alone */
+  .masthead {
+    display: flex; flex-direction: column; align-items: center; gap: 11px; text-align: center;
+    margin-bottom: 20px;   /* + main gap 60 = 80 px to the abstract */
+  }
+  .byline, .links {
+    font-family: var(--sans);
+    font-size: var(--t-md);
+    line-height: 1.45;
+    color: var(--muted);
+    margin: 0;
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 0 9px; align-items: baseline;
+  }
+  .who { color: var(--fg); }
+  .sep { color: var(--line); }
+  .links a { border-bottom: 1px solid transparent; }
+  .links a:hover { border-bottom-color: var(--accent); }
+  .jump { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: var(--t-md); margin-top: -8px; }
+  .jump a { display: inline-flex; align-items: center; gap: 5px; border-bottom: none; }
+  .jump svg { width: 0.8em; height: 0.8em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: transform 150ms ease; }
+  .jump a:hover svg { transform: translate(1.5px, -1.5px); }
+  .jump a.ref:hover svg { transform: translateY(2px); }
+
+  /* tables */
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: var(--t-md); }
+  th, td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+  thead th {
+    font-family: var(--mono);
+    font-size: var(--t-xs);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; padding-right: 0; }
+  tbody tr:last-child td { border-bottom: none; }
+  .gain { color: var(--accent); }
+  td.skip { color: var(--muted); vertical-align: middle; text-align: right; padding-right: 1.5em; }
+  td.skip span { display: block; font-size: 1.15rem; line-height: 0.9; }
+  td.desc, th.desc { text-align: right; padding-right: 22px; }
+  .ablation td.num, .ablation th.num { min-width: 7.5em; }
+
+  /* chart */
+  .chart { display: flex; flex-direction: column; gap: 10px; }
+  #l { margin-top: 38px; }   /* + section gap 22 = 60 px from the abstract */
+  .plot { position: relative; touch-action: pan-y; cursor: crosshair; }
+  #l-plot { cursor: auto; }
+  .plot svg { display: block; width: 100%; height: auto; }
+  .grid-line { stroke: var(--grid); stroke-width: 1; }
+  .axis-text { font-family: var(--mono); font-size: var(--u-sm); fill: var(--fg); }
+  .axis-title { font-family: var(--mono); font-size: var(--u-sm); fill: var(--fg); letter-spacing: 0.02em; }
+  .run-dot { fill: var(--dot); transition: fill 120ms ease; }
+  .run.on .run-dot { fill: var(--accent); }
+  .run { cursor: crosshair; outline: none; }
+  .record-dot { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+  .key-dot { fill: var(--violet); stroke: var(--bg); stroke-width: 2; }
+  .key-label { fill: var(--violet); }
+  .record-line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; }
+  .record-label { font-family: var(--mono); font-size: var(--u-xs); font-weight: 500; fill: var(--fg); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+  .hit { fill: transparent; }
+  .run:focus-visible .hit { stroke: var(--accent); stroke-width: 1.5; }
+
+  .tip {
+    position: absolute;
+    z-index: 2;
+    width: 250px;
+    max-width: 78vw;
+    transform: translate(-50%, -112%);
+    background: var(--bg);
+    border: 1px solid var(--accent);
+    padding: 9px 11px;
+    font-size: var(--t-md);
+    line-height: 1.45;
+    pointer-events: none;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+  }
+  .tip-top { font-family: var(--mono); display: flex; justify-content: space-between; gap: 10px; font-weight: 500; }
+  .tip-top span:last-child { color: var(--accent); font-variant-numeric: tabular-nums; }
+  .tip-body { color: var(--muted); margin-top: 3px; }
+  .tip.key { border-color: var(--violet); }
+  .tip.key .tip-top span:last-child { color: var(--violet); }
+
+  .hint { font-size: var(--t-md); line-height: 1.5; color: var(--muted); }
+
+  /* figures: transparent PNGs, so keep a light plate behind them in dark mode */
+  figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+  figure img { display: block; width: 100%; height: auto; background: #fff; }
+  .katex-display { margin: 1.2em 0; overflow-x: auto; overflow-y: hidden; padding: 0.2em 0; -webkit-overflow-scrolling: touch; }
+  figcaption, .cap { font-size: var(--t-md); line-height: 1.5; color: var(--muted); }
+
+  /* training-loss curve: raw loss in grey, per-segment rolling mean in green */
+  .l-raw { fill: none; stroke: var(--dot); stroke-width: 1.2; opacity: 0.7; }
+  .l-trend { fill: none; stroke: var(--accent); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
+  .l-dot { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+  .l-note { font-family: var(--mono); font-size: var(--u-sm); fill: var(--fg); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+  /* the loss slider is laid out by script so its thumb sits under the chart's cursor */
+  #l .sc-head { position: relative; min-height: 32px; }
+  #l-slider { position: absolute; top: 50%; transform: translateY(-50%); margin: 0; }
+
+  /* orchestration: four agents on straight lines; the job is the only green, reports are grey */
+  .orch svg { display: block; width: 100%; height: auto; }
+  .o-box { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; }
+  .o-box.lead { stroke: var(--dot); }
+  .o-in { fill: var(--surface); }
+  .o-role { font-family: var(--mono); font-size: var(--u-md); font-weight: 500; fill: var(--fg); }
+  .o-sub { font-family: var(--mono); font-size: var(--u-xs); fill: var(--muted); }
+  .o-sub.thing { fill: var(--fg); }
+  .o-sub.kept { fill: var(--accent); }
+  .o-edge { fill: none; stroke: var(--dot); stroke-width: 2; }
+  .o-edge.talk { stroke-dasharray: 4 6; }
+  .o-head { fill: var(--dot); }
+  .o-note { font-family: var(--mono); font-size: var(--u-xs); fill: var(--muted); }
+  .o-gpu { fill: var(--line); }
+  .o-gpu-on, .o-orb { fill: var(--accent); }
+  .o-msg { fill: var(--violet); }
+  .roles { list-style: none; margin: 28px 0 20px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px 32px; font-size: var(--t-md); line-height: 1.5; color: var(--muted); }
+  .roles li { display: grid; grid-template-columns: 2.25em 1fr; }
+  .roles .n { font-family: var(--mono); font-weight: 500; color: var(--accent); }
+  .roles strong { color: var(--fg); font-weight: 600; }
+  @media (max-width: 640px) { .roles { grid-template-columns: 1fr; } }
+
+  /* Z500 contours by checkpoint: ERA5 in the text colour, the forecast in green on top */
+  .z5 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 640px) { .z5 { grid-template-columns: minmax(0, 1fr); width: 100%; max-width: 340px; margin: 0 auto; } }
+  .z5-panel { display: flex; flex-direction: column; gap: 6px; }
+  .z5-title { font-family: var(--mono); font-size: var(--t-sm); text-align: center; }
+  .z5 svg { display: block; width: 100%; height: auto; }
+  .z5 path, .z5 circle { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .z5 .coast { stroke: var(--dot); stroke-width: 0.6; }
+  .z5 .truth { stroke: var(--fg); stroke-width: 1.2; }
+  .z5 .fc { stroke: var(--accent); stroke-width: 1.5; }
+  .z5 .rim { stroke: var(--line); stroke-width: 1; }
+  .z5-key { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 18px; font-family: var(--mono); font-size: var(--t-sm); color: var(--fg); }
+  .z5-key span { display: inline-flex; align-items: center; gap: 8px; }
+  .z5-key i { display: inline-block; width: 22px; height: 3px; }
+  .z5-key i.dot { width: 10px; height: 10px; border-radius: 50%; }
+  .plot-key { position: absolute; top: 0; right: 2%; margin: 0; pointer-events: none; }
+
+  /* phones: the key panels first, the rest behind a "Show more" button */
+  .more { display: none; }
+  @media (max-width: 640px) {
+    .more {
+      display: block; margin: 0 auto; cursor: pointer;
+      font-family: var(--mono); font-size: var(--t-xs); letter-spacing: 0.06em; text-transform: uppercase;
+      background: var(--surface); color: var(--fg); border: 1px solid var(--line); padding: 7px 14px;
+    }
+    .more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .z5-panel, .sc-panel { order: var(--o, 0); }
+    .z5:not(.open) .z5-panel:not(.main), .sc-grid:not(.open) .sc-panel:not(.main) { display: none; }
+  }
+
+  /* forecast scrubber: native-grid fields, coloured in the browser */
+  .sc { display: flex; flex-direction: column; gap: 12px; }
+  .sc-head { display: flex; align-items: center; gap: 12px; }
+  .sc-head button {
+    font-family: var(--mono); font-size: var(--t-xs); letter-spacing: 0.06em; text-transform: uppercase;
+    background: var(--surface); color: var(--fg); border: 1px solid var(--line);
+    padding: 6px 12px; min-width: 5.5em; cursor: pointer;
+  }
+  .sc-head button:disabled { opacity: 0.45; cursor: default; }
+  .sc-head button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* drawn by hand so the green never shifts on hover or drag; --p (0..1) is set by script */
+  .sc-head input {
+    flex: 1; min-width: 0; height: 16px; margin: 0; background: transparent; cursor: pointer;
+    -webkit-appearance: none; appearance: none;
+  }
+  .sc-head input:disabled { opacity: 0.45; cursor: default; }
+  .sc-head input:focus { outline: none; }
+  .sc-head input::-webkit-slider-runnable-track {
+    height: 4px; border-radius: 2px;
+    background: linear-gradient(to right, var(--accent) calc(8px + (100% - 16px) * var(--p, 0)), var(--line) 0);
+  }
+  .sc-head input::-moz-range-track {
+    height: 4px; border-radius: 2px;
+    background: linear-gradient(to right, var(--accent) calc(8px + (100% - 16px) * var(--p, 0)), var(--line) 0);
+  }
+  .sc-head input::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -6px;
+    border: none; border-radius: 50%; background: var(--accent);
+  }
+  .sc-head input::-moz-range-thumb { width: 16px; height: 16px; border: none; border-radius: 50%; background: var(--accent); }
+  .sc-head input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sc-head input:focus-visible::-moz-range-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sc-lead { font-family: var(--mono); font-size: var(--t-sm); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 19ch; text-align: right; }
+  .sc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; }
+  @media (max-width: 640px) { .sc-grid { grid-template-columns: minmax(0, 1fr); row-gap: 16px; } }
+  .sc-panel { display: flex; flex-direction: column; gap: 5px; }
+  .sc-panel-head { display: flex; justify-content: space-between; gap: 8px; font-family: var(--mono); font-size: var(--t-xs); }
+  .sc-panel-head span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sc-map { position: relative; aspect-ratio: 2 / 1; overflow: hidden; touch-action: pan-y; cursor: crosshair; }
+  .sc-map canvas, .sc-map svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .sc-map path { fill: none; stroke: #000; stroke-width: 0.9; vector-effect: non-scaling-stroke; }
+  .sc-bar i { display: block; height: 6px; }
+  .sc-bar span { display: flex; justify-content: space-between; margin-top: 2px; font-family: var(--mono); font-size: var(--t-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sc-bar b { font-weight: 400; }
+
+  /* comparison chart */
+  .controls { display: flex; flex-wrap: wrap; gap: 14px 18px; align-items: flex-end; justify-content: space-between; }
+  .ctl-group { display: flex; flex-wrap: wrap; gap: 14px 16px; align-items: flex-end; }
+  .seg { display: inline-flex; border: 1px solid var(--line); }
+  .ctl-right { display: inline-flex; gap: 10px; }
+  .seg button {
+    font-family: var(--mono); font-size: var(--t-xs); letter-spacing: 0.06em;
+    text-transform: uppercase; background: transparent; color: var(--muted);
+    border: 0; padding: 7px 13px; cursor: pointer;
+  }
+  .seg button.is-on { background: var(--surface); color: var(--fg); }
+  .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ctl { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .ctl span {
+    font-family: var(--mono); font-size: var(--t-xs); letter-spacing: 0.06em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  .sel { position: relative; display: inline-flex; color: var(--muted); }
+  .sel::after {
+    content: ""; position: absolute; right: 10px; top: 50%; margin-top: -2px;
+    width: 0; height: 0; pointer-events: none;
+    border-left: 4px solid transparent; border-right: 4px solid transparent;
+    border-top: 5px solid currentColor;
+  }
+  .sel select {
+    appearance: none; -webkit-appearance: none;
+    font-family: var(--mono); font-size: var(--t-sm); line-height: 1.2; color: var(--fg);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 0;
+    padding: 7px 30px 7px 10px; width: 100%; cursor: pointer;
+  }
+  .sel select:hover { border-color: var(--accent); }
+  .sel select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .sel:has(select:disabled) { opacity: 0.45; }
+  .sel select:disabled { cursor: default; }
+  .plot-head {
+    display: flex; flex-wrap: wrap; gap: 4px 20px;
+    align-items: baseline; justify-content: space-between;
+  }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: baseline; }
+  .legend button {
+    display: inline-flex; align-items: center; gap: 8px; background: none;
+    border: 0; padding: 2px 0; cursor: pointer; font-family: var(--mono);
+    font-size: var(--t-sm); color: var(--fg);
+  }
+  .legend button.off { color: var(--muted); }
+  .legend button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .legend .sw { width: 22px; height: 3px; flex: none; }
+  .legend button.off .sw { opacity: 0.25; }
+  .legend.locked button { cursor: default; }
+  .plot-title { font-family: var(--mono); font-size: var(--t-md); color: var(--fg); }
+  .series { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+  .s-ref { stroke: var(--fg); }
+  .s-violet { stroke: var(--violet); }
+  .s-grn { stroke: var(--accent); }
+  .unit-line { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; }
+  .cursor-line { stroke: var(--line); stroke-width: 1.5; }
+  .tip-row { display: flex; justify-content: space-between; gap: 14px; font-family: var(--mono); }
+  .tip-row b { font-weight: 500; }
+
+  /* top row: the NVIDIA mark on the left, the theme picker on the right */
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .nvlogo { display: block; height: 16px; width: auto; color: var(--fg); }
+  .theme {
+    display: flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+    margin-right: -8px;   /* the icon, not the button, lines up with the column edge */
+    padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer;
+    transition: color 120ms ease;
+  }
+  .theme:hover { color: var(--fg); }
+  .theme:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+  .theme svg { width: 16px; height: 16px; }
+  .theme .i-dark { display: none; }   /* show the current mode: sun in light, moon in dark */
+  :root[data-theme="dark"] .theme .i-light { display: none; }
+  :root[data-theme="dark"] .theme .i-dark { display: block; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .theme .i-light { display: none; }
+    :root:not([data-theme="light"]) .theme .i-dark { display: block; }
+  }
+</style>
+</head>
+
+<body>
+<main>
+
+  <div class="topbar">
+    <svg class="nvlogo" viewBox="215.39 523.54 2069.12 392.92" role="img" aria-label="NVIDIA"><path fill="currentColor" d="M436.93785,640.78361v-35.49175c3.4459-.24553,6.92613-.42918,10.4726-.54024,97.07249-3.05104,160.75618,83.40761,160.75618,83.40761,0,0-68.78225,95.53503-142.53101,95.53503-10.62215,0-20.12751-1.71234-28.69777-4.58826v-107.62396c37.79122,4.56486,45.3879,21.25692,68.11388,59.12728l50.52954-42.60379s-36.88389-48.37696-99.0625-48.37696c-6.76609,0-13.23133.47815-19.58092,1.15504M436.93785,523.54106v53.0144c3.48438-.27548,6.97313-.49739,10.4726-.62333,134.99401-4.54781,222.93894,110.70911,222.93894,110.70911,0,0-101.01819,122.83652-206.25515,122.83652-9.64223,0-18.67162-.89028-27.15639-2.39142v32.76954c7.25714.92242,14.77052,1.46463,22.61492,1.46463,97.93719,0,168.75864-50.01037,237.34237-109.20595,11.3631,9.10406,57.91698,31.25152,67.49078,40.95975-65.2126,54.58595-217.17638,98.58388-303.32785,98.58388-8.30134,0-16.28653-.50177-24.12021-1.25321v46.05397h372.23407v-392.91789h-372.23407ZM436.93785,779.10599v27.98036c-90.57969-16.14985-115.72071-110.3077-115.72071-110.3077,0,0,43.48994-48.18696,115.72071-55.99504v30.69842c-.05553,0-.09183-.01487-.14102-.01487-37.90229-4.55218-67.51832,30.86283-67.51832,30.86283,0,0,16.59175,59.61825,67.65934,76.776M276.05771,692.6985s53.68509-79.21639,160.88014-87.40665v-28.7364c-118.72891,9.52895-221.54711,110.08578-221.54711,110.08578,0,0,58.23072,168.35047,221.54711,183.76373v-30.54909c-119.84569-15.0781-160.88014-147.15739-160.88014-147.15739Z"/><path fill="currentColor" d="M1479.66576,597.78723l.02592,257.90666h72.83585v-257.90223l-72.86177-.00443ZM906.67774,597.43677v258.25712h73.48583v-196.09803l56.92818.01949c18.8585,0,32.28898,4.69251,41.37629,14.3888,11.5213,12.27737,16.22358,32.06825,16.22358,68.28803v113.4017l71.18818-.01297.01297-142.67253c0-101.83834-64.91535-115.57162-128.42042-115.57162h-130.7946M1596.94459,597.79587v257.89802h118.13971c62.94459,0,83.48829-10.46877,105.70657-33.93954,15.70652-16.47653,25.85275-52.64668,25.85275-92.1744,0-36.24991-8.58863-68.59087-23.57472-88.73-26.98413-36.0142-65.86086-43.05408-123.8987-43.05408h-102.22561ZM1669.19603,653.95164h31.31755c45.4339,0,74.81747,20.40298,74.81747,73.34165,0,52.95174-29.38356,73.35472-74.81747,73.35472h-31.31755v-146.69636ZM1374.64705,597.79587l-60.78862,204.3991-58.24896-204.38603-78.62696-.01307,83.18745,257.89802h104.97972l83.84098-257.89802h-74.3436ZM1880.53784,855.69389h72.84869v-257.88495l-72.86597-.01307.01728,257.89802ZM2084.72543,597.88892l-101.70877,257.71614h71.82122l16.09133-45.55054h120.36811l15.23266,45.55054h77.97807l-102.48525-257.73763-97.29737.02149ZM2132.0067,644.90644l44.12286,120.73556h-89.63895l45.51609-120.73556Z"/></svg>
+    <button type="button" class="theme">
+      <svg class="i-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      <svg class="i-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+    </button>
+  </div>
+
+  <header class="masthead">
+    <h1>miniwx</h1>
+    <p class="byline"><span class="who">Jason Stock</span><span class="sep">·</span><span>NVIDIA Research</span></p>
+    <p class="links">
+      <a href="https://github.com/NVlabs/miniwx">Code</a><span class="sep">·</span><span>18 December 2026</span>
+    </p>
+  </header>
+
+  <section>
+    <p><strong>A NanoGPT-inspired playground for small-scale AI weather forecasting.</strong> Designed to be minimal and easy to modify with the core components needed to train models and generate global probabilistic forecasts. Our goal with miniwx is to improve our understanding of learning mechanics and accelerate scientific and algorithmic discovery. The baseline trains at 2.8° resolution in &lt; 15 minutes on a single 8×H100 node, with skill comparable to ECMWF's IFS ensemble (IFS-ENS) at the same resolution. At this scale, a new idea can be explored quickly, with simplicity that makes agentic workflows approachable.</p>
+
+    <div class="chart" id="l">
+      <div class="plot" id="l-plot"></div>
+      <div class="sc-head">
+        <button type="button" id="l-play" disabled>Play</button>
+        <input id="l-slider" type="range" min="0" max="0" value="0" disabled aria-label="Training step">
+      </div>
+      <div class="z5" id="l-z5"></div>
+      <p class="z5-key"><span><i style="background: var(--fg)"></i>ERA5</span><span><i style="background: var(--accent)"></i>miniwx</span></p>
+      <button type="button" class="more" id="l-more">Show more</button>
+      <p class="cap">Training trajectory. A 16-member ensemble forecast initialized Sep 1 2021 00 UTC from checkpoints over training, showing the mean of 500 hPa geopotential height on 120 m contours over the Northern Hemisphere.</p>
+    </div>
+
+    <p>miniwx generates global 15-day probabilistic forecasts at 2.8° resolution in &lt; 1 H100 second after training for a fraction of the compute of similar class models. What makes this so efficient, beyond the obviously coarser spatial resolution, is having a strong base model that's easy to build on top of. Notably consisting of:</p>
+       
+    <p><strong>Model.</strong> A small 141M-parameter conditional transformer that steps at 6-hour increments. Data are tokenized with a lat-lon convolutional patch encoder and linear decoder. Transformer blocks use global attention (<a class="ref" href="https://github.com/dao-ailab/flash-attention">FlashAttention-4</a> + <a class="ref" href="https://arxiv.org/abs/2603.09078">XSA</a> and Q-gain) and SwiGLU MLPs. Each block encodes position on a sphere with <a class="ref" href="https://arxiv.org/abs/2610.06229">SO(3) RoPE</a> (+ longitude equivariance) and conditions members with global Gaussian noise through <a class="ref" href="https://arxiv.org/abs/2608.09438">SE-AdaLN-Zero</a>.</p>
+
+    <p><strong>Objective.</strong> Output targets are standardized 6-hour residuals relative to <a class="ref" href="https://arxiv.org/abs/2412.15832">field truncated</a> input using a <a class="ref" href="https://en.wikipedia.org/wiki/Lanczos_resampling">Lanczos</a> low-pass filter with its cutoff set to the patch size. We optimize for the <a class="ref" href="https://arxiv.org/abs/2407.00650">patched energy score</a> with an underlying fair CRPS.</p>
+
+    <p><strong>Optimization.</strong> <a class="ref" href="https://arxiv.org/abs/2510.05491">NorMuon</a> with Adam (+ <a class="ref" href="https://arxiv.org/abs/2505.16932">Polar Express</a>, <a class="ref" href="https://arxiv.org/abs/2510.12402">cautious weight decay</a> and spectral-norm learning-rate scaling). Fused qkv projections and the SwiGLU gate are logically split with independent orthogonal initialization and orthogonalized updates. The learning rate follows a warmup–stable–decay schedule with a long <a class="ref" href="https://arxiv.org/abs/2405.18392">1-sqrt cooldown</a>.</p>
+
+    <h3>Design Philosophy & Outlook</h3>
+    
+    <p>A core design principle of miniwx is organizational minimalism. Everything that's needed for training is kept within a single file, where each line is encouraged to be maximally useful. This philosophical style minimizes the effort needed to pivot or ambitiously explore new directions, and has precedent in other speedrunning setups (<a class="ref" href="https://github.com/kellerjordan/modded-nanogpt">NanoGPT</a>, <a class="ref" href="https://github.com/openai/parameter-golf">Parameter Golf</a>, <a class="ref" href="https://github.com/qlabs-eng/slowrun">Slowrun</a>). Your agents are also no longer missing context from fragmented or abstracted implementations and can better grok the entire layout. We see miniwx as a starting point for research rather than a finished project. The path from an idea to a result is short, and we hope it inspires ideas worth taking further. To support this, we have released our own speedrun for the best probabilistic forecast under a fixed training time.</p>
+    <p class="jump"><a href="https://github.com/NVlabs/miniwx#forecast-leaderboard-15-minutes">Leaderboard<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 8.5l5-5M4.5 3.5h4v4"/></svg></a></p>
+    
+  </section>
+
+  <section>
+    <h2>Orchestrated Autoresearch</h2>
+    <p>Fast training makes agent-driven experiments practical. An agent reads a short instruction set, edits <code>train.py</code>, runs a fixed-budget job, scores it, and writes the result to a log. It keeps a change only when the change survives repeated seeds. We never touch the code ourselves and instead use language to drive changes, as motivated by Andrej Karpathy's <a class="ref" href="https://github.com/karpathy/autoresearch">autoresearch</a>.</p>
+
+    <h3>The Agent's Research Loop</h3>
+
+    <p>Many agentic research experiences are left wanting more exploration of ambitious ideas, rather than the surface-level tuning of connected components. Guidance through human feedback to nudge a direction is effective, but less of an automated experience that we're after in this example. However, if we consider this kind of feedback as that given by a separate, larger model that keeps the big picture in view and brings its own randomness, then we arrive at a form of coordination described here.</p>
+
+    <figure class="orch">
+      <div id="orch" role="img" aria-label="Readers and investigators report ideas and findings to the lead. The lead sends a plan to the builder, which trains on 8 H100 GPUs, and the score returns to the lead, who logs whether the change was kept or reverted."></div>
+      <ol class="roles">
+        <li><span class="n">01</span><span><strong>Leading the effort.</strong> The lead weighs the evidence, plans the next job, keeps the log and asks questions along the way.</span></li>
+        <li><span class="n">02</span><span><strong>Execute the plan.</strong> The builder(s) keep the code in context, edits it and trains. This can scale out horizontally.</span></li>
+        <li><span class="n">03</span><span><strong>Search for ideas.</strong> Readers summarize the literature, each in its own domain, and are free to wander at random.</span></li>
+        <li><span class="n">04</span><span><strong>Gather evidence.</strong> Investigators look inside checkpoints, assess metrics and study the model output.</span></li>
+      </ol>
+    </figure>
+
+    <p>Most of the effort up to now is in describing the setup with how models interact and the goal they are working toward. In the above, the <span class="role">Builder(s)</span>, <span class="role">Readers</span>, and <span class="role">Investigators</span> never directly interact with each other, but their independent work influences the overall direction as overseen by the <span class="role">Lead</span>. These are all detailed and instantiated with a single instruction in Claude Code (2.1.325), though you can bring your own harness and any suite of models. We also specify a 5 minutes compute budget to a single builder on 8×H100 GPUs, but one could simply scale horizontally. 
+
+    <p class="jump"><a href="https://github.com/NVlabs/miniwx/blob/main/docs/orchestration.md">Orchestration prompt<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 8.5l5-5M4.5 3.5h4v4"/></svg></a></p>
+
+    <h3>Defining our Goal</h3>
+
+    <p>Most LLM speedruns target validation cross-entropy, which is lowest up to irreducible entropy when the model's distribution matches that of text itself. It's generally effective for measuring downstream performance since it nicely captures the model's joint probability over its full output from causal next token predictions (the sum of log conditional probabilities is the log of their product). The measure of forecast skill is a bit more nuanced, especially when looking only at single step outputs.</p>
+    
+    <p>Probabilistic forecasts are typically scored with the Continuous Ranked Probability Score (CRPS), which is strictly proper only for univariate marginals and so can be misleading at a single step. Imagine shuffling individual values between ensemble members independently at each location. You get the same score, but risk having incoherent physical structure. Over a few days the forecast also becomes chaotic, where small errors in a model accumulate and numerical instabilities surface what a single step would miss.</p>
+
+    <p>We therefore define our objective over a 15-day forecast on validation data rather than at a single step, and score miniwx from the geometric mean of its CRPS relative to IFS-ENS across nine variables $V$ and 30 lead times $S$ (12 hours to 15 days) as
+        $$\text{score} = 100 \left[ 1 - \exp\left( \frac{1}{|V||S|} \sum_{v \in V} \sum_{s \in S} \log \frac{\text{CRPS}_{v,s}}{\text{CRPS}^{\text{IFS}}_{v,s}} \right) \right].$$ 
+    A score of zero indicates parity and positive values beat the IFS-ENS. The session below makes changes to maximize this score. It used a 5 minute training budget over an 8 hour session and gave a total of 72 experiments with a score (93 in total).</p>
+
+    
+    <div class="chart">
+      <div class="plot" id="plot">
+        <div class="tip" id="tip" hidden></div>
+        <p class="z5-key plot-key"><span><i class="dot" style="background: var(--accent)"></i>kept ideas</span><span><i class="dot" style="background: var(--dot)"></i>discarded ideas</span></p>
+      </div>
+    </div>
+
+    <h3>Agentic Findings</h3>
+
+    <p>Most ideas that were tested got discarded or remain underexplored. These were largely changes to the architecture (convolutions in the MLP, U-shaped residuals, an auxiliary output head) and hyperparameter changes that produced lower scores than our baseline in this session. What worked best is summarized as follows:</p>
+
+    <p><strong>Formalizing a new loss function</strong> (<code>mixlate</code>). During the final learning rate cooldown, half of each batch's outputs are made from conditioning on zero-valued noise vectors instead of all being sampled from a Gaussian normal. The gradient contribution of these outputs is given only by the absolute error and is not part of the distance or spread term between members. Building on our base fair CRPS, we find that this can be written as
+      $$\mathcal{L}_\alpha = \alpha\,\mathbb{E}|X - y| - \frac{\alpha}{2}\,\mathbb{E}|X - X'| + (1 - \alpha)\,\mathbb{E}|X_0 - y|$$ 
+    with $\alpha = 1/2$ during cooldown and $\alpha = 1$ before. Later experiments used fewer zero-valued forecasts per batch and $\alpha = 1/2$ over the entire run. This change (over three seeds) improved ensemble-mean RMSE and CRPS by ~2.5% at 12–48 h with ~2% higher spread-skill ratio at short leads. We suspect the zero-valued vector acts deterministically to center the distribution. Conceptually, the origin of the idea, albeit used only at training, is close to that of unconditional generation with <a class="ref" href="https://arxiv.org/abs/2207.12598">classifier-free guidance</a> in diffusion models or the <a class="ref" href="https://arxiv.org/abs/1809.11096">truncation trick</a> in generative adversarial nets.</p>
+
+    <p><strong>Input noise perturbation</strong> (<code>mixpert</code>). Using the zero-valued noise condition for the full training run further improved short leads but made the tropics drift warm by days 10–15. The cause was found by estimating the <a class="ref" href="https://arxiv.org/abs/1802.08760">input–output Jacobian</a>, or the sensitivity of forecast to small perturbations of the input state and the noise condition. A forward step of the state $x_t$ is given by $x_{t+1} = f(x_t, z_t)$, and a small difference between two members evolves as $$\delta x_{t+1} \approx \frac{\partial f}{\partial x}\,\delta x_t + \frac{\partial f}{\partial z}\,\delta z_t.$$ Relative to the baseline, the sensitivity to the state was ~28% higher, while the sensitivity to the noise fell 2–4×. So members spread through amplification instead of the Gaussian noise condition and drifted as errors accumulated. This was addressed by adding small Gaussian noise to the inputs of the zero-valued forecasts, a form of <a class="ref" href="https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/bishop-tikhonov-nc-95.pdf">Tikhonov regularization</a> that penalizes $\partial f / \partial x$. Concretely,
+      $$
+      x_t \leftarrow
+      \begin{cases}
+        x_t + 0.3\,\sigma_{\Delta x}\odot\epsilon, & z_t = \mathbf{0},\\
+        x_t, & \text{otherwise},
+      \end{cases}
+      \qquad \epsilon \sim \mathcal{N}(\mathbf{0}, I),
+      $$
+    where $\sigma_{\Delta x}$ is the per-channel standard deviation of tendencies and $\epsilon$ is sampled independently at each pixel. This removed the drift (across three seeds) and kept ensemble-mean RMSE and CRPS 2–2.5% lower at 24–72 h.</p>
+
+    <p><strong>Split multistep cooldown</strong> (<code>roll2w</code>). Multistep finetuning backpropagates forecast errors through a rollout and generally improves long-lead skill, but its cost grows with each step, which is costly within a fixed budget. It was found best to roll out only a subset of each batch's initial conditions for $k = 2$ steps, and only in the last 20% of training with fewer total training steps. This increased ensemble spread by ~2% and reduced ensemble-mean RMSE and CRPS by ~1% at 2–5 days. The change is more obvious but interesting to see the shortcuts under fixed time.</p>
+
+    <h3>From 5 $\rightarrow$ 15 minutes</h3>
+
+    <p>Not every idea was explored sequentially, and experiments bounced between previous implementations. However, the path to the best kept version of miniwx at the end of this session was that built on the changes outlined below. There's nothing except for quick experimental turnover that necessitates the need to train at 5 minutes. Extending the same setup to our 15 minute budget further improved performance by +3 points over the baseline, giving a final score that was closer to the IFS-ENS.</p>
+    
+    <div class="scroll">
+      <table class="ablation">
+        <thead>
+          <tr><th class="desc">Change</th><th class="num">5 min</th><th class="num">15 min</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="desc">Baseline</td>
+            <td class="num">−6.64</td>
+            <td class="num">−4.53</td>
+          </tr>
+          <tr>
+            <td class="desc">+ <strong>Zero-valued conditioning</strong>, cooldown only (<code>mixlate</code>)</td>
+            <td class="num">−5.73 <span class="gain">(+0.91)</span></td>
+            <td class="num skip" rowspan="5"><span>&#8942;</span></td>
+          </tr>
+          <tr>
+            <td class="desc">+ <strong>Input noise perturbation</strong>, full run (<code>mixpert</code>)</td>
+            <td class="num">−5.52 <span class="gain">(+0.21)</span></td>
+          </tr>
+          <tr>
+            <td class="desc">+ half of the zero-valued inputs perturbed (<code>mixhalf</code>)</td>
+            <td class="num">−5.35 <span class="gain">(+0.17)</span></td>
+          </tr>
+          <tr>
+            <td class="desc">+ 3 pairs and 2 zero-valued forecasts per GPU (<code>p3d2</code>)</td>
+            <td class="num">−5.16 <span class="gain">(+0.19)</span></td>
+          </tr>
+          <tr>
+            <td class="desc">+ <strong>Split multistep cooldown</strong>, one pair (<code>roll2q</code>)</td>
+            <td class="num">−4.80 <span class="gain">(+0.36)</span></td>
+          </tr>
+          <tr>
+            <td class="desc">+ two pairs, last 20% of training (<code>roll2w</code>)</td>
+            <td class="num">−4.41 <span class="gain">(+0.39)</span></td>
+            <td class="num">−1.44 <span class="gain">(+3.09)</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Models will inevitably continue improving, and miniwx offers a playground to iterate in. We found it particularly interesting how these models investigate their own findings to improve subsequent iterations. We're curious to see where this leads scientifically and believe that interpreting such findings will open new research questions.</p>
+
+    <h3>Running it Yourself</h3>
+    <p>To get started, you will need one 8×H100 node and ~170 GiB disk space for data. Then simply clone the repo, bootstrap the environment, and hand your agent the instructions.</p>
+    <pre><code>git clone https://github.com/NVlabs/miniwx.git &amp;&amp; cd miniwx
+bash scripts/bootstrap.sh
+
+agent &gt; /goal follow docs/orchestration.md and keep looping.</code></pre>
+    <p class="jump"><a href="https://github.com/NVlabs/miniwx#readme">Additional setup instructions<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 8.5l5-5M4.5 3.5h4v4"/></svg></a></p>
+  </section>
+
+  <section>
+    <h2>Forecast Performance </h2>
+    <p>We train miniwx on 2.8° ERA5 data from 1979-2020 and test on 2021. Each 15-day forecast is made with 16 ensemble members and initialized at every 00/12z over the year. We score directly to ERA5 with probabilistic metrics and compare to the IFS-ENS scored on the same initial conditions and grid projection against HRES analysis (HRES-fc0). Our results compare miniwx + autoresearch at the same 15 minute budget using the method described above.</p>
+
+    <p>In general, the combined result with autoresearch has lower errors over all leads and a spread-skill ratio closer to 1. Surface variables (t2m, u/v10m, mslp) have lower CRPS and ensemble-mean RMSE than the IFS-ENS for the first ~3 days, though t2m errors raise at late leads. The exception is with mid-tropospheric wind and humidity, where the errors are ~25% higher mostly at scales finer than the model's patch size.</p>
+
+    <div class="chart">
+      <div class="controls">
+        <div class="ctl-group">
+          <label class="ctl"><span>Metric</span>
+            <span class="sel"><select id="c-metric"></select></span>
+          </label>
+          <label class="ctl"><span>Variable</span>
+            <span class="sel"><select id="c-var"></select></span>
+          </label>
+          <label class="ctl"><span>Level</span>
+            <span class="sel"><select id="c-level"></select></span>
+          </label>
+        </div>
+        <div class="ctl-right">
+          <div class="seg"><button type="button" id="rel" aria-pressed="false">Relative</button></div>
+          <div class="seg" id="mode">
+            <button type="button" data-mode="scores" class="is-on">Scores</button>
+            <button type="button" data-mode="spectra">Spectra</button>
+          </div>
+        </div>
+      </div>
+      <div class="plot-head">
+        <p class="plot-title" id="c-title"></p>
+        <div class="legend" id="c-legend"></div>
+      </div>
+      <div class="plot" id="c-plot">
+        <div class="tip" id="c-tip" hidden></div>
+      </div>
+      <p class="hint" id="c-note"></p>
+    </div>
+
+    <p>Beyond the scores, the spectral analysis at 12 hours and at 15 days shows the power in miniwx members is within a few percent of ERA5 at nearly every scale the grid resolves. There's an uptick in power at the very finest scale, but otherwise remains sharp over lead time. The single member animation of a few variables illustrate this qualitatively.</p>
+
+    <p>It's clear that the resolution we're working in loses detail of storm-scale features, but the large-scale dynamics are well represented. For example, a close eye on the North Atlantic Ocean below (most visible in MSLP and 10m winds) shows <a class="ref" href="https://en.wikipedia.org/wiki/Hurricane_Larry">Hurricane Larry</a> intensifying and making its northern turn toward Newfoundland on September 11, 2021. This is short of a formal analysis of extreme weather, but serves as a nice qualitative check of reasonable dynamics from a 15-day forecast.</p>
+    
+    <div class="sc" id="sc">
+      <div class="sc-head">
+        <button type="button" id="sc-play" disabled>Play</button>
+        <input id="sc-slider" type="range" min="0" max="0" value="0" disabled aria-label="Forecast lead time">
+        <span id="sc-lead" class="sc-lead"></span>
+      </div>
+      <div class="sc-grid" id="sc-grid"></div>
+      <button type="button" class="more" id="sc-more">Show more</button>
+      <p class="cap">Forecast visualization. A 15-day single member forecast, initialized Sep 1 2021 00 UTC, with steps visualized on 12-hour intervals for a subset of output variables.</p>
+    </div>
+  </section>
+
+  <!--<section>
+    <h2>Case studies</h2>
+    <figure>
+      <img src="assets/figures/events.png" width="1860" height="1071" alt="Two rows of three maps. Top row: 2 m temperature with 500 hPa height contours over western North America for the June 2021 Pacific Northwest heatwave. Bottom row: mean sea level pressure on a south-polar map for a November 2021 Ross Sea cyclone. Each row shows the initial condition, one ensemble member and ERA5.">
+      <figcaption>Five-day forecasts of two 2021 extremes, from a 15 minute model. <strong>Top:</strong> the Pacific Northwest heat dome (2 m temperature, 500 hPa height contours), initialized 25 June and verifying 30 June. <strong>Bottom:</strong> a Ross Sea cyclone that deepened 31 hPa in five days (mean sea level pressure), initialized 9 November. Each row shows the initial state, a single ensemble member and ERA5 at the valid time.</figcaption>
+    </figure>
+  </section>-->
+
+  <section>
+    <h2>Discussion</h2>
+
+    <p>Transferability is an important question when it comes to extending ideas beyond the scale of miniwx. It's common to take what we learn at small scale, then lean on scaling laws (as we do for <a class="ref" href="https://arxiv.org/abs/2001.08361">large language models</a> and <a class="ref" href="https://arxiv.org/abs/2410.08184">diffusion models</a>) and transfer ideas to larger networks with more data and compute. This generally holds, though our data is bounded by observations. We cannot, for example, observe more hurricanes or El Niños than have occurred historically. The data scale is more generally in the direction of spatial (synoptic to kilometer scale) and temporal resolution (hourly to minutes), and a constraint on training budget shifts the attention to efficient algorithms.</p>
+
+    <p>The scale of miniwx also gives us an opportunity to design new algorithms and study the <a class="ref" href="https://arxiv.org/abs/2604.21691">learning mechanics</a> and dynamics of model output in a closed loop. This covers aspects of the architecture, optimizer, objective function, inference, data, and the interactions between. The short turnaround of hypothesis testing we have found to be valuable, and understanding these dynamics may give us more intuition for what to expect as we scale.</p>
+
+    <p>In general, it remains an open empirical question how well certain learning algorithms and discoveries transfer across scales and why some may be more sensitive than others. However, not every learning paradigm needs to fit within this box. The fundamental principles of diffusion, much like those of neural operators, are not tied to any particular resolution. This is an invitation for you and your agents to explore miniwx in new ways that go beyond the norm.</p>
+  </section>
+
+  <section>
+    <h2>Citation</h2>
+    <p>Please cite this work as:</p>
+    <pre><code>Jason Stock, "miniwx: A Playground for Small-Scale AI Weather Forecasting",
+NVIDIA Research, Dec 2026.</code></pre>
+    <p>Or use the BibTeX citation:</p>
+    <pre><code>@article{stock2026miniwx,
+  author = {Jason Stock},
+  title = {miniwx: A Playground for Small-Scale AI Weather Forecasting},
+  journal = {NVIDIA Research},
+  year = {2026},
+  note = {https://github.com/NVlabs/miniwx}
+}</code></pre>
+  </section>
+
+</main>
+
+<script>
+// Theme button: flips light/dark for this visit only. The system theme wins on reload
+// and whenever it changes, which also clears a manual flip.
+(function () {
+  var root = document.documentElement, btn = document.querySelector(".theme");
+  var sys = matchMedia("(prefers-color-scheme: dark)");
+  function dark() { return root.dataset.theme ? root.dataset.theme === "dark" : sys.matches; }
+  function label() {
+    btn.title = dark() ? "Switch to light" : "Switch to dark";
+    btn.setAttribute("aria-label", btn.title);
+  }
+  btn.addEventListener("click", function () { root.dataset.theme = dark() ? "light" : "dark"; label(); });
+  sys.addEventListener("change", function () { delete root.dataset.theme; label(); });
+  label();
+})();
+</script>
+
+<script>
+// Shared by the three charts. A chart is drawn in units where the 680 px desktop
+// column is 1000 wide, so text and lines keep one size at any width; the canvas
+// takes the container's real width, its height follows (never below minH), and
+// it is redrawn whenever that width changes.
+window.fitChart = function (el, aspect, minH, draw) {
+  var UNIT = 680 / 1000, last = 0, frame = 0;
+  function run() {
+    frame = 0;
+    var px = el.clientWidth;
+    if (!px || px === last) return;
+    last = px;
+    var W = Math.round(px / UNIT);
+    draw(W, Math.round(Math.max(minH, W * aspect)));
+  }
+  new ResizeObserver(function () { if (!frame) frame = requestAnimationFrame(run); }).observe(el);
+  if (document.fonts) document.fonts.ready.then(function () { last = 0; run(); });   // re-measure with web fonts
+  run();
+};
+// keep only ticks at least `gap` units from the previous kept tick
+window.spaced = function (ticks, pos, gap) {
+  var out = [], prev = -Infinity;
+  ticks.forEach(function (v) { var p = pos(v); if (p - prev >= gap) { out.push(v); prev = p; } });
+  return out;
+};
+window.svgEl = function (n, a) {
+  var e = document.createElementNS("http://www.w3.org/2000/svg", n);
+  for (var k in a) e.setAttribute(k, a[k]);
+  return e;
+};
+// The deferred script runs after all the inline charts have registered.
+const figureScript = document.getElementById("figures");
+function withFigures(init) {
+  figureScript.addEventListener("load", function () { init(window.miniwxFigures); });
+}
+figureScript.addEventListener("error", function () {
+  document.getElementById("l-plot").textContent = "Could not load assets/figures.js.";
+  document.getElementById("sc-lead").textContent = "Could not load the forecast.";
+});
+// swap in a chart's new svg, keeping the tooltip that also lives in `plot`
+window.mount = function (plot, svg) {
+  plot.querySelectorAll("svg").forEach(function (n) { n.remove(); });
+  plot.appendChild(svg);
+};
+// phones: a "Show more" button opens the panels hidden behind it
+window.moreToggle = function (btnId, shelfId) {
+  var more = document.getElementById(btnId), shelf = document.getElementById(shelfId);
+  more.addEventListener("click", function () {
+    var open = shelf.classList.toggle("open");
+    more.textContent = open ? "Show less" : "Show more";
+  });
+};
+// Play/Pause and a range slider over frames 0..slider.max; draw(i) shows frame i
+// and sets slider.value, so the slider always holds the current frame.
+window.scrubber = function (play, slider, draw) {
+  var FRAME_MS = 110, timer = null;
+  function stop() { clearInterval(timer); timer = null; play.textContent = "Play"; }
+  play.addEventListener("click", function () {
+    if (timer) return stop();
+    var n = Number(slider.max) + 1, i = Number(slider.value);
+    if (i >= n - 1) i = 0;
+    draw(i);
+    play.textContent = "Pause";
+    timer = setInterval(function () {
+      if (++i >= n) return stop();
+      draw(i);
+    }, FRAME_MS);
+  });
+  slider.addEventListener("input", function () { stop(); draw(Number(slider.value)); });
+};
+
+// Decode the embedded grayscale PNG (fields across, frames down).
+window.loadSprite = async function (url) {
+  var image = new Image();
+  image.src = url;
+  await image.decode();
+  var cv = document.createElement("canvas");
+  cv.width = image.naturalWidth;
+  cv.height = image.naturalHeight;
+  var cx = cv.getContext("2d", { willReadFrequently: true });
+  cx.drawImage(image, 0, 0);
+  var rgba = cx.getImageData(0, 0, cv.width, cv.height).data;
+  var bytes = new Uint8Array(rgba.length / 4);
+  for (var n = 0; n < bytes.length; n++) bytes[n] = rgba[4 * n];
+  return bytes;
+};
+
+window.mapGrid = function (grid, meta, bytes) {
+  var W = meta.width, H = meta.height, stride = W * meta.fields.length;
+  var panels = [], frame = 0, hover = null;
+
+  function digits(f) { var q = (f.hi - f.lo) / 255; return q < 0.1 ? 2 : q < 1 ? 1 : 0; }
+  function hexBytes(s) {
+    var a = new Uint8Array(s.length / 2);
+    for (var n = 0; n < a.length; n++) a[n] = parseInt(s.substr(2 * n, 2), 16);
+    return a;
+  }
+  function at(k, i, j) {
+    var f = meta.fields[k];
+    var q = bytes[(frame * H + j) * stride + k * W + i];
+    return f.lo + (q / 255) * (f.hi - f.lo);
+  }
+  function readout() {
+    panels.forEach(function (p, k) {
+      var f = meta.fields[k];
+      p.read.textContent = hover && hover.k === k
+        ? at(k, hover.i, hover.j).toFixed(digits(f)) + " " + f.unit
+        : f.unit;
+    });
+  }
+
+  var view = (meta.lon0 - 180 / W) + " -90 360 180";   // pixel centres -> cell edges
+  meta.fields.forEach(function (f, k) {
+    var lut = hexBytes(f.lut);
+    var el = document.createElement("div");
+    el.className = "sc-panel";
+
+    var head = document.createElement("div");
+    head.className = "sc-panel-head";
+    var name = document.createElement("span");
+    name.textContent = f.label;
+    var read = document.createElement("span");
+    read.textContent = f.unit;
+    head.append(name, read);
+
+    var map = document.createElement("div");
+    map.className = "sc-map";
+    var cv = document.createElement("canvas");
+    cv.width = W;
+    cv.height = H;
+    cv.setAttribute("role", "img");
+    cv.setAttribute("aria-label", f.label + " map");
+    var svg = svgEl("svg", { viewBox: view, preserveAspectRatio: "none", "aria-hidden": "true" });
+    svg.appendChild(svgEl("path", { d: meta.coast }));
+    map.append(cv, svg);
+
+    var stops = [];
+    for (var s = 0; s <= 10; s++) {
+      var q = Math.round(s * 25.5) * 3;
+      stops.push("rgb(" + lut[q] + "," + lut[q + 1] + "," + lut[q + 2] + ") " + s * 10 + "%");
+    }
+    var bar = document.createElement("div");
+    bar.className = "sc-bar";
+    var strip = document.createElement("i");
+    strip.style.background = "linear-gradient(to right, " + stops.join(", ") + ")";
+    var ends = document.createElement("span");
+    var lo = document.createElement("b"), hi = document.createElement("b");
+    lo.textContent = f.lo;
+    hi.textContent = f.hi;
+    ends.append(lo, hi);
+    bar.append(strip, ends);
+
+    el.append(head, map, bar);
+    grid.appendChild(el);
+
+    function move(e) {
+      var r = map.getBoundingClientRect();
+      hover = {
+        k: k,
+        i: Math.min(W - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * W))),
+        j: Math.min(H - 1, Math.max(0, Math.floor((e.clientY - r.top) / r.height * H)))
+      };
+      readout();
+    }
+    map.addEventListener("pointermove", move);
+    map.addEventListener("pointerdown", move);
+    map.addEventListener("pointerleave", function () { hover = null; readout(); });
+
+    var ctx = cv.getContext("2d");
+    panels.push({ ctx: ctx, img: ctx.createImageData(W, H), lut: lut, read: read });
+  });
+
+  return {
+    draw: function (t) {
+      frame = t;
+      panels.forEach(function (p, k) {
+        var px = p.img.data, lut = p.lut, o = 0;
+        for (var j = 0; j < H; j++) {
+          var row = (t * H + j) * stride + k * W;
+          for (var i = 0; i < W; i++) {
+            var q = bytes[row + i] * 3;
+            px[o] = lut[q]; px[o + 1] = lut[q + 1]; px[o + 2] = lut[q + 2]; px[o + 3] = 255;
+            o += 4;
+          }
+        }
+        p.ctx.putImageData(p.img, 0, 0);
+      });
+      readout();
+    }
+  };
+};
+</script>
+
+<script>
+withFigures(function (figures) {
+  var RUNS = figures.runs;
+  var box = document.getElementById("orch"), el = svgEl;
+  var BH = 76, PAD = 16;
+  var PLAN = 1000, TRAIN = 1000, SCORE = 1000, LAND = 700, REST = 200, CYCLE = PLAN + TRAIN + SCORE + LAND + REST;
+  var LEG = 1400;
+  var still = matchMedia("(prefers-reduced-motion: reduce)");
+  var ui = null, raf = 0, t0 = 0, acc = 0;
+  function ease(u) { return u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u); }
+  function clamp(u) { return Math.max(0, Math.min(1, u)); }
+  function fmt(s) { return (s > 0 ? "+" : "−") + Math.abs(s).toFixed(2); }
+  function set(n, k, v) { if (n["_" + k] !== v) { n["_" + k] = v; n.setAttribute(k, v); } }
+  fitChart(box, 0, 0, function (W) {
+    var wide = W >= 850, G = wide ? 24 : 60;
+    var bw = wide ? Math.min(230, (W - 250) / 3) : (W - 14) / 2, x1 = 1, x2 = wide ? (W - bw) / 2 : x1 + bw + 12, x3 = W - bw - 1;
+    var y1 = 1, y2 = y1 + BH + G, y3 = y2 + BH + G, m = BH / 2, c = bw / 2;
+    var B = wide
+      ? { R: [x1, y1, bw, BH], I: [x1, y2, bw, BH], L: [x2, y1, bw, 2 * BH + G], B: [x3, y1, bw, 2 * BH + G] }
+      : { R: [x1, y1, bw, BH], I: [x2, y1, bw, BH], L: [x1, y2, W - 2, BH], B: [x1, y3, W - 2, BH] };
+    var S = wide
+      ? { R: [x1, y1], I: [x1, y2], L: [x2, y1], G: [x2, y2], B: [x3, y1], H: [x3, y2] }
+      : { R: [x1, y1], I: [x2, y1], L: [x1, y2], G: [x2, y2], B: [x1, y3], H: [x2, y3] };
+    var E = wide
+      ? { RL: [x1 + bw, y1 + m, x2, y1 + m], IL: [x1 + bw, y2 + m, x2, y2 + m], LB: [x2 + bw, y1 + m, x3, y1 + m], BL: [x3, y2 + m, x2 + bw, y2 + m] }
+      : { RL: [x1 + c, y1 + BH, x1 + c, y2], IL: [x2 + c, y1 + BH, x2 + c, y2], LB: [x1 + c, y2 + BH, x1 + c, y3], BL: [x2 + c, y3, x2 + c, y2 + BH] };
+    var NOTE = { RL: "ideas", IL: "findings", LB: "plan", BL: "score" };
+    var NAME = { L: ["Lead", "Fable 5.2"], B: ["Builder(s)", "Opus 5.5"], R: ["Readers", "Haiku 5.5"], I: ["Investigators", "Sonnet 5.5"] };
+    var H = (wide ? y2 : y3) + BH + 1;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, "aria-hidden": "true" });
+    function add(tag, attrs, text) { var n = svg.appendChild(el(tag, attrs)); if (text) n.textContent = text; return n; }
+    var mk = add("defs").appendChild(el("marker", { id: "o-arr", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" }));
+    mk.appendChild(el("path", { d: "M0,0L10,5L0,10z", class: "o-head" }));
+    var k, e;
+    for (e in E) {
+      var both = e === "RL" || e === "IL", ln = add("line", { x1: E[e][0], y1: E[e][1], x2: E[e][2], y2: E[e][3], class: "o-edge" + (both ? " talk" : "") });
+      if (!both) ln.setAttribute("marker-end", "url(#o-arr)");
+      var mx = (E[e][0] + E[e][2]) / 2, my = (E[e][1] + E[e][3]) / 2;
+      add("text", wide ? { x: mx, y: my - 10, class: "o-note", "text-anchor": "middle" } : { x: mx + 11, y: my + 5, class: "o-note" }, NOTE[e]);
+    }
+    var dot = { RL: add("circle", { r: 7, class: "o-msg", opacity: 0 }), IL: add("circle", { r: 7, class: "o-msg", opacity: 0 }) };
+    var orb = add("circle", { r: 7, class: "o-orb", opacity: 0 });
+    for (k in B) add("rect", { x: B[k][0], y: B[k][1], width: B[k][2], height: B[k][3], rx: 4, class: k === "L" ? "o-box lead" : "o-box" });
+    for (k in NAME) {
+      add("text", { x: S[k][0] + PAD, y: S[k][1] + 32, class: "o-role" }, NAME[k][0]);
+      add("text", { x: S[k][0] + PAD, y: S[k][1] + 58, class: "o-sub" }, NAME[k][1]);
+    }
+    ["G", "H"].forEach(function (k) { add("rect", { x: S[k][0] + 7, y: S[k][1] + 7, width: bw - 14, height: BH - 14, rx: 3, class: "o-in" }); });
+    add("text", { x: S.G[0] + PAD, y: S.G[1] + 32, class: "o-sub thing" }, "log.md");
+    add("text", { x: S.H[0] + PAD, y: S.H[1] + 32, class: "o-sub thing" }, "8×H100 ").appendChild(el("tspan", { class: "o-sub" })).textContent = "(5 min)";
+    var log = {
+      tag: add("text", { x: S.G[0] + bw - PAD, y: S.G[1] + 32, class: "o-sub", "text-anchor": "end" }),
+      run: add("text", { x: S.G[0] + PAD, y: S.G[1] + 57, class: "o-sub" })
+    };
+    var gpus = [];
+    for (var j = 0; j < 8; j++) {
+      var q = { x: S.H[0] + PAD + j * 21, y: S.H[1] + 42, width: 16, height: 16, rx: 2 };
+      add("rect", Object.assign({ class: "o-gpu" }, q));
+      gpus.push(add("rect", Object.assign({ class: "o-gpu-on", opacity: 0 }, q)));
+    }
+    mount(box, svg);
+    ui = { E: E, gpus: gpus, log: log, dot: dot, orb: orb, shown: -2 };
+    paint(clock());
+  });
+  function put(c, e, u) {
+    var on = u > 0 && u < 1, n = Math.hypot(e[2] - e[0], e[3] - e[1]), v = (-10 + (n + 20) * ease(clamp(u))) / n;
+    set(c, "opacity", on ? 1 : 0);
+    if (on) { set(c, "cx", (e[0] + (e[2] - e[0]) * v).toFixed(1)); set(c, "cy", (e[1] + (e[3] - e[1]) * v).toFixed(1)); }
+  }
+  function talk(c, e, t) {
+    var k = Math.floor(t / LEG), u = (1 - Math.cos(Math.PI * (t % LEG) / LEG)) / 2, w = k % 2 ? 1 - u : u, r = 7 / Math.hypot(e[2] - e[0], e[3] - e[1]);
+    w = r + (1 - 2 * r) * w;
+    set(c, "opacity", 1);
+    set(c, "cx", (e[0] + (e[2] - e[0]) * w).toFixed(1)); set(c, "cy", (e[1] + (e[3] - e[1]) * w).toFixed(1));
+  }
+  function show(k) {
+    if (k === ui.shown) return;
+    ui.shown = k;
+    var r = RUNS[k % RUNS.length];
+    ui.log.run.textContent = r.n + " " + fmt(r.s);
+    ui.log.tag.textContent = r.k ? "kept" : "reverted";
+    ui.log.tag.setAttribute("class", "o-sub" + (r.k ? " kept" : ""));
+  }
+  function paint(t) {
+    if (!ui) return;
+    var g = ui.gpus, lg = ui.log, j;
+    if (still.matches) {
+      put(ui.orb, ui.E.LB, 0); put(ui.dot.RL, ui.E.RL, 0); put(ui.dot.IL, ui.E.IL, 0);
+      for (j = 0; j < 8; j++) set(g[j], "opacity", 1);
+      set(lg.run, "opacity", 1); set(lg.tag, "opacity", 1);
+      var last = RUNS.length - 1; while (!RUNS[last].k) last--;
+      return show(last);
+    }
+    var n = Math.floor(t / CYCLE), a = t % CYCLE, b = a - PLAN, s = b - TRAIN, d = s - SCORE;
+    if (b < 0) put(ui.orb, ui.E.LB, a / PLAN);
+    else if (s < 0) put(ui.orb, ui.E.LB, 1);
+    else if (d < 0) put(ui.orb, ui.E.BL, s / SCORE);
+    else put(ui.orb, ui.E.BL, 1);
+    var on = clamp(b / 300) * (1 - clamp(s / 300));
+    for (j = 0; j < 8; j++) set(g[j], "opacity", (on * (0.65 + 0.35 * Math.cos((b - j * 90) / 700 * 2 * Math.PI))).toFixed(2));
+    talk(ui.dot.RL, ui.E.RL, t);
+    talk(ui.dot.IL, ui.E.IL, t + LEG / 2);
+    var o = d < 0 || d >= LAND;
+    show(d >= 200 ? n + 1 : n);
+    set(lg.run, "opacity", o ? 1 : (d < 200 ? 1 - d / 200 : clamp((d - 200) / 250)).toFixed(2));
+    set(lg.tag, "opacity", o ? 1 : (d < 200 ? 1 - d / 200 : clamp((d - 450) / 250)).toFixed(2));
+  }
+  function clock() { return acc + (raf ? performance.now() - t0 : 0); }
+  function loop() { paint(clock()); raf = requestAnimationFrame(loop); }
+  function run(on) {
+    if (raf) { acc = clock(); cancelAnimationFrame(raf); raf = 0; }
+    if (on && !still.matches) { t0 = performance.now(); raf = requestAnimationFrame(loop); }
+    paint(clock());
+  }
+  var seen = false;
+  new IntersectionObserver(function (es) { run(seen = es[0].isIntersecting); }).observe(box);
+  still.addEventListener("change", function () { run(seen); });
+});
+</script>
+<script>
+withFigures(function (figures) {
+  var RUNS = figures.runs;
+
+  var W = 1000, H = 470, L = 96, R = 18, T = 26, B = 72;   // W, H set by fitChart
+  var xMax = 92, yLo = -7.5, yHi = -3.9;
+  var KEY = { mixlate: 1, mixpert: 1, roll2w: 1 };   // the three ideas in the text
+  // label offsets for the record points: [dx, dy, text-anchor]
+  var POS = {
+    base: [12, -18, "start"],
+    mixlate: [-12, -16, "end"],
+    mixpert: [12, 30, "start"],
+    mixhalf: [12, -18, "start"],
+    p3d2: [12, -18, "start"],
+    roll2q: [-12, -16, "end"],
+    roll2w: [12, 30, "start"],
+    roll2w46: [12, -18, "start"]
+  };
+  var el = svgEl;
+
+  function x(i) { return L + (i / xMax) * (W - L - R); }
+  function y(s) { return T + (yHi - s) / (yHi - yLo) * (H - T - B); }
+  function clean(s) { return s.replace(/`/g, ""); }
+  function fmt(s) { return (s > 0 ? "+" : "−") + Math.abs(s).toFixed(2); }
+
+  var records = RUNS.filter(function (r) { return r.k; });   // kept ideas, at their seed average
+
+  // stepped line through the kept ideas, held flat to the right edge
+  function recordPath() {
+    var pts = records;
+    var d = "M " + x(pts[0].i) + " " + y(pts[0].s);
+    for (var k = 1; k < pts.length; k++) {
+      d += " L " + x(pts[k].i) + " " + y(pts[k - 1].s) + " L " + x(pts[k].i) + " " + y(pts[k].s);
+    }
+    return d + " L " + x(xMax) + " " + y(pts[pts.length - 1].s);
+  }
+
+  function render(w, h) {
+    W = w;
+    H = h;
+    var svg = el("svg", {
+      viewBox: "0 0 " + W + " " + H,
+      role: "img",
+      "aria-label":
+        "Score of each idea tried, in the order it was run; ideas run on several seeds are shown at their average. " +
+        "A stepped line follows the kept ideas, rising from minus 6.64 at the baseline to minus 4.41 at the end of the session. " +
+        "Three runs score below minus 7.5 and are drawn as triangles on the axis floor. " +
+        "The three ideas in the text, mixlate, mixpert and roll2w, are marked in purple."
+    });
+
+    for (var v = -7; v <= -4; v++) {
+      svg.appendChild(el("line", { class: "grid-line", x1: L, x2: W - R, y1: y(v), y2: y(v) }));
+      var ty = el("text", { class: "axis-text", x: L - 12, y: y(v) + 6, "text-anchor": "end" });
+      ty.textContent = "−" + Math.abs(v);
+      svg.appendChild(ty);
+    }
+    svg.appendChild(el("line", { class: "grid-line", x1: L, x2: W - R, y1: y(yLo), y2: y(yLo) }));
+    [0, 20, 40, 60, 80].forEach(function (t) {
+      var tx = el("text", { class: "axis-text", x: x(t), y: y(yLo) + 28, "text-anchor": "middle" });
+      tx.textContent = t;
+      svg.appendChild(tx);
+    });
+    var xlab = el("text", { class: "axis-title", x: (L + W - R) / 2, y: H - 8, "text-anchor": "middle" });
+    xlab.textContent = "experiment";
+    svg.appendChild(xlab);
+    var ylab = el("text", {
+      class: "axis-title",
+      transform: "rotate(-90)",
+      x: -(T + (H - T - B) / 2),
+      y: 34,
+      "text-anchor": "middle"
+    });
+    ylab.textContent = "score (↑)";
+    svg.appendChild(ylab);
+
+    var dotsBack = el("g", {});          // ordinary runs, behind the record line
+    svg.appendChild(dotsBack);
+
+    var line = el("path", { class: "record-line", d: recordPath() });
+    svg.appendChild(line);
+
+    var dotsFront = el("g", {});         // record and key dots, in front of the line
+    svg.appendChild(dotsFront);
+
+    var labels = el("g", {});
+    var tags = [];
+    records.forEach(function (r, n) {   // every KEY run is also a record
+      var p = POS[r.n] || [12, -18, "start"];
+      var t = el("text", {
+        class: KEY[r.n] ? "record-label key-label" : "record-label",
+        x: x(r.i) + p[0],
+        y: y(r.s) + p[1],
+        "text-anchor": p[2]
+      });
+      t.textContent = r.n;
+      labels.appendChild(t);
+      // the key runs first, then the first and last record, then the rest
+      tags.push({ t: t, rank: KEY[r.n] ? 0 : n === 0 || n === records.length - 1 ? 1 : 2 });
+    });
+    svg.appendChild(labels);
+
+    var tip = document.getElementById("tip");
+    RUNS.forEach(function (r) {
+      var isRec = r.k;
+      var off = r.s < yLo;                       // below the axis floor
+      var cx = x(r.i), cy = off ? y(yLo) - 11 : y(r.s);
+      var g = el("g", { class: "run", tabindex: "0", role: "button" });
+      g.setAttribute("aria-label",
+        r.n + ", score " + fmt(r.s) + (off ? ", below the axis" : "") + ". " + clean(r.d));
+      g.appendChild(el("circle", { class: "hit", cx: cx, cy: cy, r: 14 }));
+      if (off) {
+        g.appendChild(el("path", {
+          class: "run-dot",
+          d: "M " + (cx - 6) + " " + (cy - 5) + " L " + (cx + 6) + " " + (cy - 5) +
+             " L " + cx + " " + (cy + 7) + " Z"
+        }));
+      } else {
+        g.appendChild(el("circle", {
+          class: KEY[r.n] ? "key-dot" : (isRec ? "record-dot" : "run-dot"),
+          cx: cx, cy: cy, r: KEY[r.n] ? 10 : (isRec ? 7 : 5)
+        }));
+      }
+      function show() {
+        tip.textContent = "";
+        tip.classList.toggle("key", !!KEY[r.n]);
+        var top = document.createElement("div");
+        top.className = "tip-top";
+        var a = document.createElement("span");
+        a.textContent = r.n;
+        var b = document.createElement("span");
+        b.textContent = fmt(r.s);
+        top.appendChild(a);
+        top.appendChild(b);
+        var body = document.createElement("div");
+        body.className = "tip-body";
+        body.textContent = clean(r.d) + (r.m > 1 ? " (average of " + r.m + " seeds)" : "");
+        tip.appendChild(top);
+        tip.appendChild(body);
+        tip.style.left = Math.min(86, Math.max(14, (cx / W) * 100)) + "%";
+        tip.style.top = (cy / H) * 100 + "%";
+        tip.hidden = false;
+        g.classList.add("on");
+      }
+      function hide() { tip.hidden = true; g.classList.remove("on"); }
+      g.addEventListener("pointerenter", show);
+      g.addEventListener("pointerdown", show);
+      g.addEventListener("pointerleave", hide);
+      g.addEventListener("focus", show);
+      g.addEventListener("blur", hide);
+      (isRec || KEY[r.n] ? dotsFront : dotsBack).appendChild(g);
+    });
+    mount(document.getElementById("plot"), svg);
+
+    // keep each label only where it fits beside the higher-priority ones already placed
+    var placed = [];
+    tags.sort(function (p, q) { return p.rank - q.rank; }).forEach(function (g) {
+      var b = g.t.getBBox(), s = 2;   // a little slack so touching labels both stay
+      var clash = b.x < 0 || b.x + b.width > W || placed.some(function (p) {
+        return b.x + s < p.x + p.width && p.x + s < b.x + b.width &&
+          b.y + s < p.y + p.height && p.y + s < b.y + b.height;
+      });
+      if (clash) g.t.remove(); else placed.push(b);
+    });
+  }
+  fitChart(document.getElementById("plot"), 0.47, 380, render);
+});
+</script>
+
+<script>
+withFigures(function (figures) {
+  var D = figures.chart;
+  var el = svgEl;
+
+  var W = 1000, H = 520, L = 108, R = 22, T = 26, B = 76;   // W, H set by fitChart
+  var ORDER = ["T2M", "U10", "V10", "MSLP", "Z", "Q", "T", "U", "V"];
+  var SERIES = {
+    scores: [
+      { k: "ifs", label: "IFS-ENS", cls: "s-ref", col: "var(--fg)" },
+      { k: "def", label: "miniwx", cls: "s-grn", col: "var(--accent)" },
+      { k: "wx", label: "+autoresearch", cls: "s-violet", col: "var(--violet)" }
+    ],
+    spectra: [
+      { k: "era5", label: "ERA5", cls: "s-ref", col: "var(--fg)" },
+      { k: "h12", label: "12 h", cls: "s-violet", col: "var(--violet)" },
+      { k: "h360", label: "360 h", cls: "s-grn", col: "var(--accent)" }
+    ]
+  };
+
+  // group the variables: Z/Q/T/U/V carry levels, the surface fields do not
+  var byGroup = {}, groups = [];
+  Object.keys(D.vars).forEach(function (name) {
+    var v = D.vars[name];
+    if (!byGroup[v.g]) { byGroup[v.g] = { unit: v.u, levels: [], name: {} }; groups.push(v.g); }
+    byGroup[v.g].name[v.l === null ? "-" : v.l] = name;
+    if (v.l !== null) byGroup[v.g].levels.push(v.l);
+  });
+  groups.sort(function (a, b) { return ORDER.indexOf(a) - ORDER.indexOf(b); });
+  groups.forEach(function (g) { byGroup[g].levels.sort(function (a, b) { return a - b; }); });
+
+  var S = { mode: "scores", metric: "crps", group: "Z", level: 500, off: {}, rel: false };
+
+  var plot = document.getElementById("c-plot");
+  var tip = document.getElementById("c-tip");
+  var legend = document.getElementById("c-legend");
+  var title = document.getElementById("c-title");
+  var selM = document.getElementById("c-metric");
+  var selV = document.getElementById("c-var");
+  var selL = document.getElementById("c-level");
+
+  Object.keys(D.metrics).forEach(function (k) {
+    var o = document.createElement("option");
+    o.value = k; o.textContent = D.metrics[k];
+    selM.appendChild(o);
+  });
+  groups.forEach(function (g) {
+    var o = document.createElement("option");
+    o.value = g; o.textContent = g;
+    selV.appendChild(o);
+  });
+
+  function fillLevels() {
+    var lv = byGroup[S.group].levels;
+    selL.textContent = "";
+    if (!lv.length) {
+      var o = document.createElement("option");
+      o.textContent = "surface";
+      selL.appendChild(o);
+      selL.disabled = true;
+      S.level = null;
+      return;
+    }
+    selL.disabled = false;
+    if (lv.indexOf(S.level) < 0) S.level = lv[0];
+    lv.forEach(function (l) {
+      var o = document.createElement("option");
+      o.value = l; o.textContent = l + " hPa";
+      if (l === S.level) o.selected = true;
+      selL.appendChild(o);
+    });
+  }
+
+  function current() { return byGroup[S.group].name[S.level === null ? "-" : S.level]; }
+
+  function nice(lo, hi, n) {                     // ~n round ticks covering [lo, hi]
+    if (!(hi > lo)) { hi = lo + 1; }
+    var raw = (hi - lo) / n, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+    var step = (f >= 5 ? 10 : f >= 2 ? 5 : f >= 1 ? 2 : 1) * p;
+    var out = [], v = Math.ceil(lo / step) * step;
+    for (; v <= hi + step * 1e-6; v += step) out.push(Math.abs(v) < step * 1e-6 ? 0 : v);
+    return out;
+  }
+  function fmt(v) {
+    var a = Math.abs(v);
+    if (a === 0) return "0";
+    if (a >= 1000) return String(Math.round(v));
+    if (a < 0.01) return v.toExponential(1).replace("e-", "e−");
+    return String(Math.round(v * 1000) / 1000);
+  }
+
+  function draw() {
+    var name = current(), isSpec = S.mode === "spectra";
+    var series = SERIES[S.mode];
+    var src = isSpec ? D.spectra[name] : D.lead[name][S.metric];
+    var xs = isSpec ? D.degree : D.leads.map(function (h) { return h / 24; });
+    var rel = S.rel, ssr = !isSpec && S.metric === "ssr";
+    var diff = !isSpec && (S.metric === "ssr" || S.metric === "spread");   // no "better" direction
+    if (rel) {   // spectra: power / ERA5; scores: % better than IFS-ENS (SSR, spread: % difference)
+      var ref = isSpec ? src.era5 : src.ifs, out = {};
+      series.forEach(function (s) {
+        out[s.k] = src[s.k].map(function (v, i) {
+          var r = ref[i];
+          if (v === null || r === null || !r) return null;
+          if (isSpec) return v / r;
+          return diff ? 100 * (v / r - 1) : 100 * (1 - v / r);
+        });
+      });
+      src = out;
+    }
+    var logx = isSpec, logy = isSpec && !rel;
+
+    // y range over the visible series
+    var lo = Infinity, hi = -Infinity;
+    series.forEach(function (s) {
+      if (S.off[s.k]) return;
+      src[s.k].forEach(function (v) {
+        if (v === null || (logy && v <= 0)) return;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      });
+    });
+    if (!isFinite(lo)) { lo = 0; hi = 1; }
+    var base = rel ? (isSpec ? 1 : 0) : (ssr ? 1 : null);   // reference line
+    if (rel) {
+      lo = Math.min(lo, base); hi = Math.max(hi, base);
+      var pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+    }
+    else if (ssr) { lo = 0.8; hi = 1.2; }
+    else if (!isSpec) { lo = Math.min(0, lo); hi = hi + (hi - lo) * 0.06; }
+
+    var x0 = logx ? Math.log10(xs[0]) : 0;
+    var x1 = logx ? Math.log10(xs[xs.length - 1]) : 15;
+    var y0 = logy ? Math.log10(lo) : lo;
+    var y1 = logy ? Math.log10(hi) : hi;
+    if (logy) { y0 = Math.floor(y0); y1 = Math.ceil(y1); }
+
+    function px(v) { return L + ((logx ? Math.log10(v) : v) - x0) / (x1 - x0) * (W - L - R); }
+    function py(v) { return T + (y1 - (logy ? Math.log10(v) : v)) / (y1 - y0) * (H - T - B); }
+
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, role: "img" });
+    var defs = el("defs", {});
+    var clip = el("clipPath", { id: "c-clip" });
+    clip.appendChild(el("rect", { x: L, y: T, width: W - L - R, height: H - T - B }));
+    defs.appendChild(clip);
+    svg.appendChild(defs);
+    svg.setAttribute("aria-label",
+      (isSpec ? "Power spectra" : D.metrics[S.metric] + " by lead time") + " for " +
+      title.textContent + ". Series: " + series.map(function (s) { return s.label; }).join(", ") + ".");
+
+    // y grid + ticks
+    var yt = logy ? [] : nice(lo, hi, 5);
+    if (logy) for (var e = y0; e <= y1; e++) yt.push(Math.pow(10, e));
+    yt.forEach(function (v) {
+      if (py(v) < T - 1 || py(v) > H - B + 1) return;
+      svg.appendChild(el("line", { class: "grid-line", x1: L, x2: W - R, y1: py(v), y2: py(v) }));
+      var t = el("text", { class: "axis-text", x: L - 12, y: py(v) + 7, "text-anchor": "end" });
+      t.textContent = logy ? "1e" + Math.round(Math.log10(v)) : fmt(v);
+      svg.appendChild(t);
+    });
+    // x ticks
+    var xt = (logx ? [1, 2, 5, 10, 20, 50] : [1, 3, 5, 7, 10, 15]).filter(function (v) {
+      return v >= xs[0] && v <= xs[xs.length - 1];
+    });
+    xt = spaced(xt, px, 48);
+    xt.forEach(function (v) {
+      svg.appendChild(el("line", { class: "grid-line", x1: px(v), x2: px(v), y1: T, y2: H - B }));
+      var t = el("text", { class: "axis-text", x: px(v), y: H - B + 30, "text-anchor": "middle" });
+      t.textContent = v;
+      svg.appendChild(t);
+    });
+    if (base !== null) {
+      svg.appendChild(el("line", { class: "unit-line", x1: L, x2: W - R, y1: py(base), y2: py(base) }));
+    }
+
+    var xlab = el("text", { class: "axis-title", x: (L + W - R) / 2, y: H - 10, "text-anchor": "middle" });
+    xlab.textContent = isSpec ? "spherical harmonic degree" : "lead [days]";
+    svg.appendChild(xlab);
+    var ylab = el("text", {
+      class: "axis-title", transform: "rotate(-90)",
+      x: -(T + (H - T - B) / 2), y: 34, "text-anchor": "middle"
+    });
+    ylab.textContent = !rel ? (isSpec ? "power" : D.metrics[S.metric])
+      : isSpec ? "power / ERA5"
+      : (diff ? "% difference from IFS-ENS [" : "% improvement over IFS-ENS [") + D.metrics[S.metric] + "]";
+    svg.appendChild(ylab);
+
+    series.forEach(function (s) {
+      if (S.off[s.k]) return;
+      var d = "", pen = false;
+      src[s.k].forEach(function (v, i) {
+        if (v === null || (logy && v <= 0)) { pen = false; return; }
+        d += (pen ? " L " : " M ") + px(xs[i]) + " " + py(v);
+        pen = true;
+      });
+      svg.appendChild(el("path", { class: "series " + s.cls, d: d.trim(), "clip-path": "url(#c-clip)" }));
+    });
+
+    // hover read-out
+    var rule = el("line", { class: "cursor-line", x1: L, x2: L, y1: T, y2: H - B, opacity: 0 });
+    svg.appendChild(rule);
+    var hit = el("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent" });
+    svg.appendChild(hit);
+    function at(ev) {
+      var r = svg.getBoundingClientRect();
+      var vx = (ev.clientX - r.left) / r.width * W;
+      var best = 0, bd = Infinity;
+      xs.forEach(function (v, i) {
+        var d = Math.abs(px(v) - vx);
+        if (d < bd) { bd = d; best = i; }
+      });
+      rule.setAttribute("x1", px(xs[best]));
+      rule.setAttribute("x2", px(xs[best]));
+      rule.setAttribute("opacity", 1);
+      tip.textContent = "";
+      var head = document.createElement("div");
+      head.className = "tip-top";
+      var h1 = document.createElement("span");
+      h1.textContent = isSpec ? "degree " + xs[best] : D.leads[best] + " h";
+      head.appendChild(h1);
+      tip.appendChild(head);
+      series.forEach(function (s) {
+        if (S.off[s.k]) return;
+        var v = src[s.k][best];
+        var row = document.createElement("div");
+        row.className = "tip-row";
+        var a = document.createElement("span");
+        a.textContent = s.label;
+        a.style.color = s.col;
+        var b = document.createElement("b");
+        b.textContent = v === null ? "—" : isSpec ? Number(v).toPrecision(3)
+          : rel ? (v > 0 ? "+" : "") + v.toFixed(1) + "%" : fmt(v);
+        row.appendChild(a); row.appendChild(b);
+        tip.appendChild(row);
+      });
+      // park the read-out in the corner the curves leave empty
+      var up = ssr || (rel && !isSpec);             // SSR dips and gains sit low early, so sit above
+      var left = isSpec;                            // spectra fall to the right
+      tip.style.left = (left ? L + 16 : W - R - 16) / W * 100 + "%";
+      tip.style.top = (up ? T + 16 : H - B - 16) / H * 100 + "%";
+      tip.style.transform = "translate(" + (left ? "0" : "-100%") + ", " +
+        (up ? "0" : "-100%") + ")";
+      tip.hidden = false;
+    }
+    function leave() { tip.hidden = true; rule.setAttribute("opacity", 0); }
+    hit.addEventListener("pointermove", at);
+    hit.addEventListener("pointerdown", at);
+    hit.addEventListener("pointerleave", leave);
+
+    mount(plot, svg);
+    leave();
+  }
+
+  function paintLegend() {
+    legend.textContent = "";
+    legend.className = "legend" + (S.mode === "spectra" ? " locked" : "");
+    SERIES[S.mode].forEach(function (s) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = S.off[s.k] ? "off" : "";
+      var sw = document.createElement("span");
+      sw.className = "sw";
+      sw.style.background = s.col;
+      var lab = document.createElement("span");
+      lab.textContent = s.label;
+      b.appendChild(sw); b.appendChild(lab);
+      if (S.mode === "scores") {
+        b.setAttribute("aria-pressed", S.off[s.k] ? "false" : "true");
+        b.addEventListener("click", function () {
+          var on = SERIES[S.mode].filter(function (q) { return !S.off[q.k]; });
+          if (!S.off[s.k] && on.length === 1) return;   // never hide the last series
+          S.off[s.k] = !S.off[s.k];
+          paintLegend();
+          draw();
+        });
+      } else {
+        b.disabled = true;
+      }
+      legend.appendChild(b);
+    });
+  }
+
+  function render() {
+    var g = byGroup[S.group];
+    title.textContent = S.group + (S.level === null ? "" : S.level) + " [" + g.unit + "]";
+    selM.disabled = S.mode === "spectra";
+    paintLegend();
+    draw();
+  }
+
+  selM.addEventListener("change", function () { S.metric = selM.value; render(); });
+  selV.addEventListener("change", function () { S.group = selV.value; fillLevels(); render(); });
+  selL.addEventListener("change", function () { S.level = Number(selL.value); render(); });
+  document.getElementById("mode").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button");
+    if (!b) return;
+    S.mode = b.dataset.mode;
+    Array.prototype.forEach.call(this.children, function (c) {
+      c.classList.toggle("is-on", c === b);
+    });
+    render();
+  });
+
+  var relBtn = document.getElementById("rel");
+  relBtn.addEventListener("click", function () {
+    S.rel = !S.rel;
+    relBtn.classList.toggle("is-on", S.rel);
+    relBtn.setAttribute("aria-pressed", String(S.rel));
+    render();
+  });
+
+  // a mouse pick should not leave the focus ring on the control; a keyboard pick should
+  var byPointer = false;
+  [selM, selV, selL].forEach(function (s) {
+    s.addEventListener("pointerdown", function () { byPointer = true; });
+    s.addEventListener("keydown", function () { byPointer = false; });
+    s.addEventListener("change", function () { if (byPointer) s.blur(); });
+  });
+
+  selV.value = S.group;
+  selM.value = S.metric;
+  fillLevels();
+  render();
+  fitChart(plot, 0.52, 420, function (w, h) {
+    W = w;
+    H = h;
+    draw();
+  });
+});
+</script>
+
+<script>
+withFigures(function (figures) {
+  var slider = document.getElementById("sc-slider");
+  var play = document.getElementById("sc-play");
+  var lead = document.getElementById("sc-lead");
+  var grid = document.getElementById("sc-grid");
+  var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var meta = figures.forecast, maps;
+  var t0 = Date.parse(meta.init);
+
+  moreToggle("sc-more", "sc-grid");
+
+  function hh(d) { return String(d.getUTCHours()).padStart(2, "0") + "z"; }
+  function stamp(d) { return String(d.getUTCDate()).padStart(2, "0") + " " + MON[d.getUTCMonth()] + " " + hh(d); }
+
+  function draw(t) {
+    maps.draw(t);
+    slider.value = t;
+    slider.style.setProperty("--p", t / Math.max(slider.max, 1));
+    var h = meta.leads[t];
+    lead.textContent = "+" + String(h).padStart(3, "0") + " h · " + stamp(new Date(t0 + h * 3600e3));
+  }
+
+  scrubber(play, slider, draw);
+
+  async function load() {
+    lead.textContent = "Loading…";
+    maps = mapGrid(grid, meta, await loadSprite(figures.sprite));
+    var MAIN = ["Q700", "MSLP"];   // phones show these first
+    Array.prototype.forEach.call(grid.children, function (p, k) {
+      var m = MAIN.indexOf(meta.fields[k].label);
+      if (m >= 0) p.classList.add("main");
+      p.style.setProperty("--o", m >= 0 ? m : MAIN.length);
+    });
+    slider.max = meta.leads.length - 1;
+    slider.disabled = play.disabled = false;
+    draw(0);
+  }
+
+  load().catch(function () { lead.textContent = "Could not load the forecast."; });
+});
+</script>
+
+<script>
+withFigures(function (figures) {
+  var plot = document.getElementById("l-plot");
+  var slider = document.getElementById("l-slider");
+  var play = document.getElementById("l-play");
+  var el = svgEl;
+  var W = 1000, H = 300, L = 124, R = 18, T = 16, B = 66;   // W, H set by fitChart
+  var X1 = 1, Y0 = 0.11, Y1 = 0.24;   // X1: last logged step, set on load
+  var HALF = 12;                      // rolling mean over 25 logged points (250 steps)
+  var D = figures.loss, trend, cursor, dot, note1, note2, maps, k;
+
+  function x(s) { return L + (s / X1) * (W - L - R); }
+  function y(v) { return T + ((Y1 - v) / (Y1 - Y0)) * (H - T - B); }
+  function stepAt(i) { return D.step0 + i * D.dstep; }
+
+  // Rolling mean that never crosses the break: after it the logged loss also
+  // includes the two-step rollout term, so the two sides measure different things.
+  function smooth() {
+    var n = D.loss.length, out = new Array(n);
+    for (var i = 0; i < n; i++) {
+      var side = stepAt(i) > D.break, sum = 0, c = 0;
+      for (var j = Math.max(0, i - HALF); j <= Math.min(n - 1, i + HALF); j++) {
+        if ((stepAt(j) > D.break) === side) { sum += D.loss[j]; c++; }
+      }
+      out[i] = sum / c;
+    }
+    return out;
+  }
+
+  function line(vals, lo, hi) {
+    var d = "";
+    for (var i = lo; i <= hi; i++) {
+      d += (i === lo ? "M " : " L ") + x(stepAt(i)).toFixed(1) + " " + y(vals[i]).toFixed(1);
+    }
+    return d;
+  }
+
+  function build() {
+    var svg = el("svg", {
+      viewBox: "0 0 " + W + " " + H,
+      role: "img",
+      "aria-label": "Training loss against step for the 15 minute run: it falls quickly over the first " +
+        "thousand steps, then slowly, with a drop during the learning-rate cooldown."
+    });
+    var defs = el("defs", {}), clip = el("clipPath", { id: "l-clip" });
+    clip.appendChild(el("rect", { x: L, y: T, width: W - L - R, height: H - T - B }));
+    defs.appendChild(clip);
+    svg.appendChild(defs);
+
+    [0.12, 0.16, 0.20, 0.24].forEach(function (v) {
+      svg.appendChild(el("line", { class: "grid-line", x1: L, x2: W - R, y1: y(v), y2: y(v) }));
+      var tl = el("text", { class: "axis-text", x: L - 12, y: y(v) + 7, "text-anchor": "end" });
+      tl.textContent = v.toFixed(2);
+      svg.appendChild(tl);
+    });
+    svg.appendChild(el("line", { class: "grid-line", x1: L, x2: W - R, y1: y(Y0), y2: y(Y0) }));
+    spaced([0, 3000, 6000, 9000, 12000], x, 80).forEach(function (s) {
+      var tx = el("text", { class: "axis-text", x: x(s), y: y(Y0) + 28, "text-anchor": "middle" });
+      tx.textContent = s;
+      svg.appendChild(tx);
+    });
+    var xl = el("text", { class: "axis-title", x: (L + W - R) / 2, y: H - 6, "text-anchor": "middle" });
+    xl.textContent = "step";
+    svg.appendChild(xl);
+    var yl = el("text", {
+      class: "axis-title", transform: "rotate(-90)",
+      x: -(T + (H - T - B) / 2), y: 26, "text-anchor": "middle"
+    });
+    yl.textContent = "train loss";
+    svg.appendChild(yl);
+
+    var g = el("g", { "clip-path": "url(#l-clip)" });
+    var cut = (D.break - D.step0) / D.dstep, last = D.loss.length - 1;
+    g.appendChild(el("path", { class: "l-raw", d: line(D.loss, 0, cut) }));
+    g.appendChild(el("path", { class: "l-raw", d: line(D.loss, cut + 1, last) }));
+    g.appendChild(el("path", { class: "l-trend", d: line(trend, 0, cut) }));
+    g.appendChild(el("path", { class: "l-trend", d: line(trend, cut + 1, last) }));
+    svg.appendChild(g);
+
+    cursor = el("line", { class: "cursor-line", y1: T, y2: y(Y0) });
+    dot = el("circle", { class: "l-dot", r: 6 });
+    note1 = el("text", { class: "l-note" });
+    note2 = el("text", { class: "l-note" });
+    svg.append(cursor, dot, note1, note2);
+    mount(plot, svg);
+  }
+
+  function draw(i) {
+    k = i;
+    var s = D.stops[i], v = trend[(s - D.step0) / D.dstep], px = x(s);
+    cursor.setAttribute("x1", px);
+    cursor.setAttribute("x2", px);
+    dot.setAttribute("cx", px);
+    dot.setAttribute("cy", y(v));
+    var flip = px + 100 > W - R;   // keep the note inside the plot near the right edge
+    [note1, note2].forEach(function (n, r) {
+      n.setAttribute("x", flip ? px - 10 : px + 10);
+      n.setAttribute("y", T + 24 + 24 * r);
+      n.setAttribute("text-anchor", flip ? "end" : "start");
+    });
+    note1.textContent = v.toFixed(4);
+    note2.textContent = "~" + D.time[i] + "s";
+    maps.draw(i);
+    slider.value = i;
+    slider.style.setProperty("--p", i / Math.max(slider.max, 1));
+    slider.setAttribute("aria-valuetext", "step " + s);
+  }
+
+  moreToggle("l-more", "l-z5");
+
+  // Z500 contours for each checkpoint: ERA5 underneath, the forecast on top,
+  // so any ERA5 line still visible is forecast error.
+  function contours(root, z) {
+    var r = z.size / 2, fc = [];
+    z.leads.forEach(function (h, j) {
+      var panel = document.createElement("div");
+      panel.className = "z5-panel";
+      panel.style.setProperty("--o", z.leads.length - 1 - j);   // phones: latest lead first
+      if (j === z.leads.length - 1) panel.classList.add("main");
+      var title = document.createElement("div");
+      title.className = "z5-title";
+      title.textContent = "Day " + h / 24;
+      var svg = el("svg", {
+        viewBox: "0 0 " + z.size + " " + z.size,
+        role: "img",
+        "aria-label": "500 hPa height contours at day " + h / 24 + ", ERA5 and the forecast"
+      });
+      var clip = el("clipPath", { id: "z5-clip-" + j });
+      clip.appendChild(el("circle", { cx: r, cy: r, r: r }));
+      var g = el("g", { "clip-path": "url(#z5-clip-" + j + ")" });
+      g.appendChild(el("path", { class: "coast", d: z.coast }));
+      g.appendChild(el("path", { class: "truth", d: z.truth[j] }));
+      var p = el("path", { class: "fc" });
+      g.appendChild(p);
+      svg.append(clip, g, el("circle", { class: "rim", cx: r, cy: r, r: r - 0.5 }));
+      panel.append(title, svg);
+      root.appendChild(panel);
+      fc.push(p);
+    });
+    return {
+      draw: function (i) { fc.forEach(function (p, j) { p.setAttribute("d", z.frames[i][j]); }); }
+    };
+  }
+
+  scrubber(play, slider, draw);
+
+  maps = contours(document.getElementById("l-z5"), figures.z500);
+  X1 = stepAt(D.loss.length - 1);
+  trend = smooth();
+  k = D.stops.length - 1;   // open on the finished run
+  slider.max = k;
+  // As tall as one Z500 circle below, never under 300 units.
+  fitChart(plot, 0.322, 300, function (w, h) {
+    W = w;
+    H = h;
+    build();
+    // Stretch the slider between the first and last stop to align its thumb with the cursor.
+    var u = plot.clientWidth / W, thumb = 16, a = x(D.stops[0]) * u;
+    slider.style.left = a - thumb / 2 + "px";
+    slider.style.width = x(D.stops[D.stops.length - 1]) * u - a + thumb + "px";
+    draw(k);
+  });
+  slider.disabled = play.disabled = false;
+});
+</script>
+</body>
+</html>

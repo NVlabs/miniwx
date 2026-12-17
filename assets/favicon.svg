@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- miniwx: a coarse 4x4 lat-lon tile in the banner's palette (poles violet, tropics mint) -->
+  <clipPath id="c"><rect width="32" height="32" rx="7"/></clipPath>
+  <g clip-path="url(#c)">
+    <rect x="0"  y="0"  width="8" height="8" fill="#5b4be0"/>
+    <rect x="8"  y="0"  width="8" height="8" fill="#3d6cf0"/>
+    <rect x="16" y="0"  width="8" height="8" fill="#4a3fd4"/>
+    <rect x="24" y="0"  width="8" height="8" fill="#2f8ff2"/>
+    <rect x="0"  y="8"  width="8" height="8" fill="#22b4f2"/>
+    <rect x="8"  y="8"  width="8" height="8" fill="#5fd6ee"/>
+    <rect x="16" y="8"  width="8" height="8" fill="#1e9cf0"/>
+    <rect x="24" y="8"  width="8" height="8" fill="#48c8f4"/>
+    <rect x="0"  y="16" width="8" height="8" fill="#7fe6d4"/>
+    <rect x="8"  y="16" width="8" height="8" fill="#38c0f2"/>
+    <rect x="16" y="16" width="8" height="8" fill="#9af0dc"/>
+    <rect x="24" y="16" width="8" height="8" fill="#26aef0"/>
+    <rect x="0"  y="24" width="8" height="8" fill="#3a7ef0"/>
+    <rect x="8"  y="24" width="8" height="8" fill="#6a52e4"/>
+    <rect x="16" y="24" width="8" height="8" fill="#2f62ec"/>
+    <rect x="24" y="24" width="8" height="8" fill="#7b5ee8"/>
+  </g>
+</svg>
