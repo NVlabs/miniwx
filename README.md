@@ -21,6 +21,7 @@ A score of zero indicates parity and positive values beat the IFS-ENS. **Higher 
 | # | score (↑) | time (s) | Description | Date | Author + Info |
 |---|-------|----------|-------------|------|--------------|
 | 0 | -4.53 | 843 | base model, 10-seed mean | Nov 9 2026 | @stockeh, [log](records/15min/2026-11-09_baseline) |
+| 1 | -0.56 | 846 | `roll2w` (existing) + multi-level spatial noise | Dec 18 2026 | @Dibyajyoti-Chakraborty, [log](records/15min/2026-12-18_roll2w_multi_level_noise) |
 
 ### Rules
 
