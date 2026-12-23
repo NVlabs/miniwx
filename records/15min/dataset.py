@@ -9,12 +9,14 @@ uv run python dataset.py
 
 import json
 from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
 import torch
 import zarr
+from numcodecs import blosc
 from torch.utils.data import DataLoader, Dataset
 
 from utils.dist import rank, world_size
@@ -106,8 +108,9 @@ def calculate_latitude_weights(h: int) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 
 
-class ERA5(Dataset[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]):
-    """ERA5 (x at t, y at t+6h, forcings at t+6h) from the WB2 128x64 zarr."""
+class ERA5(Dataset[tuple[torch.Tensor, ...]]):
+    """ERA5 (state at t-6h, x at t, y at t+6h and t+12h, forcings at t+6h and t+12h)
+    from the WB2 128x64 zarr."""
 
     def __init__(self, split: Literal["train", "val"]):
         z = zarr.open_group(DATA_PATH, mode="r")
@@ -142,10 +145,25 @@ class ERA5(Dataset[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]):
         self.shape = len(VARIABLES), *lsm.shape
         self.n_forcings = len(self._forcing(0))
 
+    @cache  # noqa: B019
+    def _shard(self, path: Path, n: int) -> tuple[np.memmap, np.ndarray]:
+        m = np.memmap(path, mode="r")
+        return m, m[-16 * n - 4 : -4].view("<u8").reshape(n, 2)
+
+    def _get(self, a: zarr.Array, sl: slice) -> np.ndarray:
+        assert a.shards is not None
+        n, x = a.shards[0], []
+        for t in range(sl.start, sl.stop):
+            key = a.metadata.encode_chunk_key((t // n, *[0] * (a.ndim - 1)))
+            m, index = self._shard(DATA_PATH / a.path / key, n)
+            o, size = index[t % n]
+            x.append(blosc.decompress(m[o : o + size]))
+        return np.frombuffer(b"".join(x), a.dtype).reshape(-1, *a.shape[1:])
+
     def _read(self, t: int, n: int) -> torch.Tensor:
         sl = slice(self.start + t, self.start + t + n)
-        x = [np.asarray(a[sl])[:, None] for a in self._surface]
-        x += [np.asarray(a.oindex[sl, i]) for a, i in self._pressure]
+        x = [self._get(a, sl)[:, None] for a in self._surface]
+        x += [self._get(a, sl)[:, i] for a, i in self._pressure]
         return torch.from_numpy(np.concatenate(x, axis=1).swapaxes(-2, -1))
 
     def _forcing(self, t: int) -> torch.Tensor:
@@ -154,20 +172,19 @@ class ERA5(Dataset[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]):
         return torch.cat([self._static, time, sun], dim=0)
 
     def __len__(self) -> int:
-        return self.stop - self.start - 1
+        return self.stop - self.start - 3
 
-    def __getitem__(
-        self, index: int
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        x, y = self._read(index, 2)
-        return x, y, self._forcing(index + 1)
+    def __getitem__(self, index: int) -> tuple[torch.Tensor, ...]:
+        prev, x, y, y2 = self._read(index, 4)
+        return prev, x, y, y2, self._forcing(index + 2), self._forcing(index + 3)
 
 
 class ERA5Rollout(ERA5):
-    """ERA5 (x at t, truths at t+6h*steps, forcings at t+6h*(1..max(steps)))."""
+    """Val 2021 (state at t-6h stacked on x at t, truths at t+6h*steps, forcings at
+    t+6h*(1..max(steps)))."""
 
-    def __init__(self, steps: tuple[int, ...], split: Literal["train", "val"] = "val"):
-        super().__init__(split)
+    def __init__(self, steps: tuple[int, ...]):
+        super().__init__("val")
         self.steps = list(steps)
         self.lead_hours = [6 * s for s in steps]
 
@@ -177,9 +194,10 @@ class ERA5Rollout(ERA5):
     def __getitem__(
         self, index: int
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        xs = self._read(index, max(self.steps) + 1)
+        xs = self._read(index - 1, max(self.steps) + 2)
+        x, xs = torch.cat([xs[0], xs[1]]), xs[1:]
         f = torch.stack([self._forcing(index + m) for m in range(1, len(xs))])
-        return xs[0], xs[self.steps], f
+        return x, xs[self.steps], f
 
 
 # ---------------------------------------------------------------------------
@@ -201,7 +219,7 @@ def setup_dataloader(
     seed: int = 0,
 ) -> DataLoader:
     train = split == "train"
-    ds = ERA5Rollout((1, 2) if train else steps, split)
+    ds = ERA5("train") if train else ERA5Rollout(steps)
     val = range(stride * rank(), len(ds), stride * world_size())
     return DataLoader(
         ds,
@@ -226,7 +244,7 @@ if __name__ == "__main__":
 
     for split in ("train", "val"):
         ds = ERA5(split)
-        x, y, f = ds[0]
+        _, x, y, _, f, _ = ds[0]
         print(f"{split:>5s}: len={len(ds)} range=[{ds.start}, {ds.stop})")
         for name, t in (("x", x), ("y", y), ("f", f)):
             print(

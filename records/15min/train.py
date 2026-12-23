@@ -15,7 +15,7 @@ import sys
 import time
 from collections import defaultdict
 from dataclasses import asdict, dataclass
-from functools import cache, partial
+from functools import cache
 from itertools import batched, chain
 from pathlib import Path
 
@@ -62,10 +62,10 @@ def parse_args() -> argparse.Namespace:
     a("--ensembles",     type=int,   default=2)                   # ensemble members per initial condition
     a("--gas",           type=int,   default=1)                   # gradient accumulation steps
     # schedule
-    a("--steps",         type=int,   default=14000)               # total training steps
+    a("--steps",         type=int,   default=13500)               # total training steps
     a("--warmup",        type=int,   default=50)                  # linear LR warmup steps
     a("--decay",         type=float, default=0.4)                 # 1-sqrt LR cooldown, fraction of --steps (0 = none)
-    a("--rollout",       type=float, default=0.2)                 # 2-step rollout of half the ics, fraction of --steps
+    a("--rollout",       type=float, default=0.2)                 # 2-step rollout of 2 of every 3 noisy ics, fraction of --steps
     a("--grad-norm",     type=float, default=float("inf"))        # grad clipping norm (inf = disabled)
     # eval
     a("--val-every",     type=int,   default=3000)                # validate every N steps (-1 = last step only)
@@ -89,6 +89,11 @@ def parse_args() -> argparse.Namespace:
 # ---------------------------------------------------------------------------
 
 
+# Spatial noise added to the tokens ahead of the first block: white noise on
+# token grids pooled by these factors, resized to the full grid
+NOISE = (8, 4, 2)
+
+
 @dataclass
 class ModelConfig:
     input_size: tuple[int, int]
@@ -100,6 +105,7 @@ class ModelConfig:
     mlp_ratio: int = 3
     patch_size: int = 2
     noise_dim: int = 32
+    level_channels: int = 8
 
     def __post_init__(self) -> None:
         assert self.input_size[0] % self.patch_size == 0
@@ -259,6 +265,15 @@ class Block(nn.Module):
         return x
 
 
+def resize(f: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
+    """Bilinear resize to a finer grid, wrapping in longitude."""
+    r = size[0] // f.size(-2)
+    f = torch.cat([f[..., -1:], f, f[..., :1]], dim=-1)  # wrap east-west
+    f = torch.cat([f[..., :1, :], f, f[..., -1:, :]], dim=-2)  # repeat the polar rows
+    f = F.interpolate(f, scale_factor=float(r), mode="bilinear", align_corners=False)
+    return f[..., r:-r, r:-r]
+
+
 class Model(nn.Module):
     def __init__(self, config: ModelConfig):
         super().__init__()
@@ -270,6 +285,12 @@ class Model(nn.Module):
         self.rope = RoPE(config)
         self.blocks = nn.ModuleList([Block(config) for _ in range(config.depth)])
         self.final_layer = FinalLayer(config)
+
+        # spatial noise: one projection per scale
+        self.level_noise = nn.ModuleList(
+            nn.Linear(config.level_channels, config.hidden_dim, bias=False)
+            for _ in NOISE
+        )
 
         self.initialize_weights()
 
@@ -286,7 +307,13 @@ class Model(nn.Module):
 
         # patch embedding
         w = self.x_embedder.proj1.weight
-        nn.init.xavier_uniform_(w.view(w.shape[0], -1))
+        # the 6 h tendency comes last in the input and starts unused
+        c = self.config.in_channels - self.config.out_channels
+        head = torch.empty(w.shape[0], c * w.shape[2] * w.shape[3])
+        nn.init.xavier_uniform_(head)
+        with torch.no_grad():
+            w[:, :c] = head.view(w.shape[0], c, *w.shape[2:])
+            w[:, c:] = 0
 
         w = self.x_embedder.proj2.weight
         nn.init.normal_(w, std=(self.config.hidden_dim // 2) ** -0.5)
@@ -317,6 +344,11 @@ class Model(nn.Module):
         init_zero(self.final_layer.adaln[2])
         init_zero(self.final_layer.linear)
 
+        # spatial noise
+        for linear in self.level_noise:
+            assert isinstance(linear, nn.Linear)
+            nn.init.normal_(linear.weight, std=0.02)
+
     def unpatchify(self, x: torch.Tensor) -> torch.Tensor:
         out_channels = self.config.out_channels
         p = self.config.patch_size
@@ -327,10 +359,23 @@ class Model(nn.Module):
         x = x.permute(0, 5, 1, 3, 2, 4)
         return x.reshape(x.shape[0], out_channels, h * p, w * p)
 
-    def forward(self, x) -> torch.Tensor:
+    def level_eps(self, k: int, batch: int, null: int, device) -> torch.Tensor:
+        """Noise at scale k on the token grid, (B, N, C), zero for the last `null` rows."""
+        c, (h, w) = self.config.level_channels, self.config.grid_size
+        s = NOISE[k]
+        eps = torch.randn(batch, c, h // s, w // s, device=device)
+        eps[batch - null :] = 0
+        return resize(eps, (h, w)).flatten(2).transpose(1, 2)
+
+    def forward(self, x, null: int = 0) -> torch.Tensor:
         x = self.x_embedder(x).float()
         z = torch.randn(x.shape[0], self.config.noise_dim, device=x.device)
+        z[z.size(0) - null :] = 0
         z = F.silu(self.noise_embedder(z))
+        x = x + sum(
+            linear(self.level_eps(k, x.size(0), null, x.device))
+            for k, linear in enumerate(self.level_noise)
+        )
 
         for block in self.blocks:
             x = block(x, z, self.rope)
@@ -425,10 +470,17 @@ def loss_weights(h: int, k: int) -> torch.Tensor:
         "10m_v_component_of_wind": 0.1,
         "mean_sea_level_pressure": 1.0,
     }
-    total = sum(max(lvl / 1000, 0.2) for lvl in PRESSURE_LEVELS)
+    winds = {"u_component_of_wind", "v_component_of_wind"}
+    # pressure levels: 4x overall, sqrt(p) across levels, and 2x the winds
+    total = sum(max((lvl / 1000) ** 0.5, 0.2) for lvl in PRESSURE_LEVELS)
     w = torch.tensor(
         [
-            surface[v] if lvl is None else max(lvl / 1000, 0.2) / total
+            surface[v]
+            if lvl is None
+            else 4.0
+            * (2.0 if v in winds else 1.0)
+            * max((lvl / 1000) ** 0.5, 0.2)
+            / total
             for v, lvl in VARIABLES
         ]
     ).view(1, -1, 1, 1)
@@ -459,26 +511,37 @@ def fair_es(pred: torch.Tensor, target: torch.Tensor, k: int) -> torch.Tensor:
     d = torch.cat((pred - target, pred[i] - pred[j])).square().flatten(0, 1)
     q = F.pad(d, (0, k - 1, 0, 0), mode="circular")
     q = F.avg_pool2d(q, k, 1).unflatten(0, (-1, n)).clamp_min(1e-30).sqrt()
-    return q[:m].mean(0) - q[m:].sum(0) / (m * (m - 1))  # (n, C, H-k+1, W)
+    return q[:m].mean(0) - q[m:].sum(0) / max(m * (m - 1), 1)  # (n, C, H-k+1, W)
 
 
-def forward_loss(net, x, y, f, ensembles: int, rollout: bool):
+def forward_loss(net, prev, x, y, y2, f, f2, ensembles: int, roll: bool):
     mean, std, r_std = stats()
-    n, k = y.size(0), 3
-    cond = torch.cat([(x - mean) / std, f[:, 0]], 1).repeat(ensembles, 1, 1, 1)
+    n, k = y.size(0) // 8, 3
+    p, d = 3 * n, 2 * n
+    x, y, f = x[: p + d], y[: p + d], f[: p + d]
+    x[p + n :] += 0.3 * r_std * torch.randn_like(x[p + n :])
+    cond = torch.cat([(x - mean) / std, f, (x - prev[: p + d]) / r_std], 1)
+    cond = torch.cat([cond[:p].repeat(ensembles, 1, 1, 1), cond[p:]])
     with autocast("cuda", dtype=torch.bfloat16):
-        pred = net(cond).unflatten(0, (ensembles, n))  # (E, n, C, H, W)
+        pred = net(cond, null=d)
     # Field Truncation AIFS-CRPS (arxiv.org/abs/2412.15832)
-    es = fair_es(pred, (y[:, 0] - truncate(x)) / r_std, k)
-    loss = (loss_weights(y.size(-2), k) * es).sum(dim=1).mean()
-    if not rollout:
-        return loss
-    s = n // 2
-    x1 = (truncate(x[:s]) + pred[:, :s] * r_std).flatten(0, 1)
-    x1 = torch.cat([x1[:, :HUMIDITY], F.softplus(x1[:, HUMIDITY:], beta=1e8)], 1)
-    x2 = advance(net, x1, f[:s, 1].repeat(ensembles, 1, 1, 1))
-    es = fair_es(x2.unflatten(0, (ensembles, s)) / r_std, y[:s, 1] / r_std, k)
-    return loss + (loss_weights(y.size(-2), k) * es).sum(dim=1).mean()
+    target, w = (y - truncate(x)) / r_std, loss_weights(y.size(-2), k)
+    s = pred[: ensembles * p].unflatten(0, (ensembles, p))  # (E, n, C, H, W)
+    es = (w * fair_es(s, target[:p], k)).sum(dim=1).mean()
+    mae = (w * fair_es(pred[ensembles * p :][None], target[p:], k)).sum(dim=1).mean()
+    if roll:
+        m = 2 * n
+        x2 = (truncate(x[:m]) + s[:, :m] * r_std).flatten(0, 1)
+        x2 = torch.cat([x2[:, :HUMIDITY], F.softplus(x2[:, HUMIDITY:], beta=1e8)], 1)
+        x1 = x[:m].repeat(ensembles, 1, 1, 1)  # the true first state
+        f2 = f2[:m].repeat(ensembles, 1, 1, 1)
+        cond = torch.cat([(x2 - mean) / std, f2, (x2 - x1) / r_std], 1)
+        with autocast("cuda", dtype=torch.bfloat16):
+            pred = net(cond)
+        pred = (pred + truncate(x2) / r_std).unflatten(0, (ensembles, m))
+        es2 = fair_es(pred, y2[:m] / r_std, k)
+        es = (p * es + m * (w * es2).sum(dim=1).mean()) / (p + m)
+    return (es + mae) / 2, es
 
 
 def validate(netp, loader, ds: ERA5Rollout, members: int, step: int) -> None:
@@ -497,12 +560,37 @@ def validate(netp, loader, ds: ERA5Rollout, members: int, step: int) -> None:
         print0(f"[val] {line}")
 
 
-def advance(net, x, f) -> torch.Tensor:
+def advance(net, x, f, prev) -> torch.Tensor:
     mean, std, r_std = stats()
     with autocast("cuda", dtype=torch.bfloat16):
-        r = net(torch.cat([(x - mean) / std, f], 1))
+        r = net(torch.cat([(x - mean) / std, f, (x - prev) / r_std], 1))
     y = truncate(x) + r * r_std
     return torch.cat([y[:, :HUMIDITY], F.softplus(y[:, HUMIDITY:], beta=1e8)], 1)
+
+
+class Stepper:
+    """advance() with the 6 h tendency of each input.
+
+    A forecast's first call gets the initial state with the state 6 h before it
+    stacked in front (dataset.ERA5Rollout). Each later call gets the last output
+    back, and the stepper supplies its own last input as the previous state.
+    """
+
+    def __init__(self, net):
+        self.net = net
+        self.last: tuple[torch.Tensor, torch.Tensor] | None = None
+
+    def __call__(self, x, f) -> torch.Tensor:
+        if self.last is not None and x is self.last[1]:
+            prev = self.last[0]
+        else:
+            assert x.size(1) == 2 * len(VARIABLES), (
+                "first input needs its previous state"
+            )
+            prev, x = x.chunk(2, dim=1)
+        y = advance(self.net, x, f, prev)
+        self.last = (x, y)
+        return y
 
 
 def load(path):
@@ -510,7 +598,7 @@ def load(path):
     model = Model(ModelConfig(**ckpt["model_config"])).cuda()
     model.load_state_dict(ckpt["model_state"])
     net = torch.compile(model.to(memory_format=torch.channels_last), dynamic=False)
-    return partial(advance, net)
+    return Stepper(net)
 
 
 # ---------------------------------------------------------------------------
@@ -545,14 +633,14 @@ def main(args):
             f"per_rank={per_rank} n_init={n_init} ensembles={args.ensembles} "
             f"val_init={val_init} val_members={args.val_ensemble}"
         )
-    train_loader = setup_dataloader("train", n_init, seed=args.seed)
+    train_loader = setup_dataloader("train", per_rank, seed=args.seed)
     val_loader = setup_dataloader("val", val_init, stride=6)  # faster eval
 
     ds: ERA5 = train_loader.dataset  # ty: ignore[invalid-assignment]
     val_ds: ERA5Rollout = val_loader.dataset  # ty: ignore[invalid-assignment]
     model_config = ModelConfig(
         input_size=(ds.shape[-2], ds.shape[-1]),
-        in_channels=ds.shape[0] + ds.n_forcings,
+        in_channels=2 * ds.shape[0] + ds.n_forcings,  # state, forcings, tendency
         out_channels=ds.shape[0],
     )
     model = Model(model_config).cuda().to(memory_format=torch.channels_last)
@@ -588,21 +676,23 @@ def main(args):
 
     scheduler = LambdaLR(optimizer, lr_lambda)
 
+    # compile the distributed model as one graph: a split per gradient bucket is slower
+    torch._dynamo.config.optimize_ddp = False
     net: torch.nn.Module = torch.compile(model, dynamic=False)  # ty: ignore[invalid-assignment]
     if distributed:
         net = DDP(net, device_ids=[local_rank], gradient_as_bucket_view=True)
 
-    netp = partial(advance, net)
+    netp = Stepper(net)
 
-    def train_step(batches, rollout: bool = True) -> tuple[torch.Tensor, torch.Tensor]:
+    def train_step(batches, roll: bool) -> tuple[torch.Tensor, torch.Tensor]:
         optimizer.zero_grad(set_to_none=True)
         loss = torch.zeros((), device="cuda")
-        for i, (x, y, f) in enumerate(batches, 1):
+        for i, batch in enumerate(batches, 1):
             net.require_backward_grad_sync = i == args.gas  # ty: ignore[invalid-assignment]
-            x, y, f = (t.cuda(non_blocking=True) for t in (x, y, f))
-            micro = forward_loss(net, x, y, f, args.ensembles, rollout) / args.gas
-            micro.backward()
-            loss += micro.detach()
+            batch = [t.cuda(non_blocking=True) for t in batch]
+            total, es = forward_loss(net, *batch, args.ensembles, roll)
+            (total / args.gas).backward()
+            loss += es.detach() / args.gas
         gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_norm)
         optimizer.step()
         return loss, gnorm
@@ -611,8 +701,8 @@ def main(args):
     groups = batched(train_loader, args.gas)
     warmup = next(groups)
     initial = copy.deepcopy((model.state_dict(), optimizer.state_dict()))
-    for _ in range(3):
-        train_step(warmup)
+    for roll in [False] * 3 + [True] * 3:
+        train_step(warmup, roll)
     model.load_state_dict(initial[0])
     optimizer.load_state_dict(initial[1])
     batches = chain([warmup], groups)
