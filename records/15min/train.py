@@ -62,11 +62,13 @@ def parse_args() -> argparse.Namespace:
     a("--ensembles",     type=int,   default=2)                   # ensemble members per initial condition
     a("--gas",           type=int,   default=1)                   # gradient accumulation steps
     # schedule
-    a("--steps",         type=int,   default=13500)               # total training steps
+    a("--steps",         type=int,   default=11200)               # total training steps (~855s on 8xH100)
     a("--warmup",        type=int,   default=50)                  # linear LR warmup steps
     a("--decay",         type=float, default=0.4)                 # 1-sqrt LR cooldown, fraction of --steps (0 = none)
     a("--rollout",       type=float, default=0.2)                 # 2-step rollout of 2 of every 3 noisy ics, fraction of --steps
     a("--grad-norm",     type=float, default=float("inf"))        # grad clipping norm (inf = disabled)
+    a("--synoptic-weight", type=float, default=0.20)              # weight on 4x-pooled synoptic Energy Score
+    a("--ema-decay",     type=float, default=0.995)               # cooldown EMA decay (0 = disabled)
     # eval
     a("--val-every",     type=int,   default=3000)                # validate every N steps (-1 = last step only)
     a("--val-ensemble",  type=int,   default=8)                   # ensemble members for validation
@@ -106,6 +108,8 @@ class ModelConfig:
     patch_size: int = 2
     noise_dim: int = 32
     level_channels: int = 8
+    pit_gate_ratio: float = 1.25
+    pit_start_block: int = 1
 
     def __post_init__(self) -> None:
         assert self.input_size[0] % self.patch_size == 0
@@ -204,8 +208,21 @@ class FinalLayer(nn.Module):
             return self.linear(x)
 
 
+class PreNormAdaGLU(nn.Module):
+    """PiT (arxiv.org/abs/2611.32151) zero-init asymmetric gated input-skip fusion."""
+
+    def __init__(self, dim: int, hidden_dim: int):
+        super().__init__()
+        self.w1 = nn.Linear(dim, hidden_dim, bias=False)
+        self.w2 = nn.Linear(dim, hidden_dim, bias=False)
+        self.w3 = nn.Linear(hidden_dim, dim, bias=False)
+
+    def forward(self, x: torch.Tensor, skip: torch.Tensor) -> torch.Tensor:
+        return self.w3(F.silu(self.w2(norm(x, eps=1e-6))) * self.w1(skip))
+
+
 class Attention(nn.Module):
-    def __init__(self, config: ModelConfig):
+    def __init__(self, config: ModelConfig, use_vres: bool = False):
         super().__init__()
         self.num_heads = config.num_heads
 
@@ -213,22 +230,34 @@ class Attention(nn.Module):
         self.proj = nn.Linear(config.hidden_dim, config.hidden_dim, bias=False)
         # Learnable Q gain (OpenAI Parameter Golf)
         self.q_gain = nn.Parameter(torch.full((config.num_heads,), 1.5))
+        # Element-wise Gated Attention (NeurIPS 2025)
+        self.attn_gate = nn.Linear(config.hidden_dim, config.hidden_dim, bias=True)
+        # Per-head value residual v_0 gate (ResFormer / modded-nanogpt), init ~0.05
+        self.vres_logit = (
+            nn.Parameter(torch.full((config.num_heads,), -2.9)) if use_vres else None
+        )
 
-    def forward(self, x, rope: RoPE) -> torch.Tensor:
+    def forward(
+        self, x, rope: RoPE, v0: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         B, N, C = x.shape
         q, k, v = self.qkv(x).reshape(B, N, 3, self.num_heads, -1).unbind(2)
         q, k, v = norm(q).transpose(1, 2), norm(k).transpose(1, 2), v.transpose(1, 2)
+        v_raw = v
+        if self.vres_logit is not None and v0 is not None:
+            lam = torch.sigmoid(self.vres_logit).to(dtype=v.dtype).view(1, -1, 1, 1)
+            v = (1.0 - lam) * v + lam * v0.to(dtype=v.dtype)
         q, k = rope(q), rope(k)
         q = q * self.q_gain.to(dtype=q.dtype)[None, :, None, None]
 
-        x = F.scaled_dot_product_attention(q, k, v)
+        out = F.scaled_dot_product_attention(q, k, v)
         # XSA (arxiv.org/abs/2603.09078)
         vn = F.normalize(v, dim=-1)
-        x = x - (x * vn).sum(dim=-1, keepdim=True) * vn
-        x = x.transpose(1, 2).reshape(B, N, C)
+        out = out - (out * vn).sum(dim=-1, keepdim=True) * vn
+        out = out.transpose(1, 2).reshape(B, N, C)
+        out = out * torch.sigmoid(self.attn_gate(x))
 
-        x = self.proj(x)
-        return x
+        return self.proj(out), v_raw
 
 
 class SwiGLUFFN(nn.Module):
@@ -244,25 +273,40 @@ class SwiGLUFFN(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self, config: ModelConfig):
+    def __init__(self, config: ModelConfig, use_pit: bool = False, use_vres: bool = False):
         super().__init__()
         d = config.hidden_dim
-        self.attn = Attention(config)
+        self.attn = Attention(config, use_vres=use_vres)
         self.mlp = SwiGLUFFN(config)
         # SE-adaLN-Zero (arxiv.org/abs/2608.09438)
         self.adaln = nn.Sequential(
             nn.Linear(d, d // 2), nn.SiLU(), nn.Linear(d // 2, 6 * d)
         )
-
-    def forward(self, x, c, rope: RoPE) -> torch.Tensor:
-        shift1, scale1, gate1, shift2, scale2, gate2 = self.adaln(c).chunk(6, dim=-1)
-        x = x + gate1.unsqueeze(1) * self.attn(
-            modulate(norm(x, eps=1e-6), shift1, scale1), rope=rope
+        self.pit_gate = (
+            PreNormAdaGLU(d, max(64, int(d * config.pit_gate_ratio)))
+            if (use_pit and config.pit_gate_ratio > 0.0)
+            else None
         )
+
+    def forward(
+        self,
+        x,
+        c,
+        rope: RoPE,
+        skip: torch.Tensor | None = None,
+        v0: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        if self.pit_gate is not None and skip is not None:
+            x = x + self.pit_gate(x, skip)
+        shift1, scale1, gate1, shift2, scale2, gate2 = self.adaln(c).chunk(6, dim=-1)
+        attn_out, v_raw = self.attn(
+            modulate(norm(x, eps=1e-6), shift1, scale1), rope=rope, v0=v0
+        )
+        x = x + gate1.unsqueeze(1) * attn_out
         x = x + gate2.unsqueeze(1) * self.mlp(
             modulate(norm(x, eps=1e-6), shift2, scale2)
         )
-        return x
+        return x, v_raw
 
 
 def resize(f: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
@@ -283,7 +327,19 @@ class Model(nn.Module):
         self.x_embedder = PatchEmbed(config)
 
         self.rope = RoPE(config)
-        self.blocks = nn.ModuleList([Block(config) for _ in range(config.depth)])
+        half = config.depth // 2
+        self.blocks = nn.ModuleList(
+            [
+                Block(config, use_pit=(i >= config.pit_start_block), use_vres=(i > 0))
+                for i in range(config.depth)
+            ]
+        )
+        # Zero-init U-Net encoder-decoder long skips & per-block x_0 residual highway
+        self.unet_gates = nn.Parameter(torch.zeros(half, config.hidden_dim))
+        self.x0_lam_x = nn.Parameter(torch.ones(config.depth, config.hidden_dim))
+        self.x0_lam_0 = nn.Parameter(torch.zeros(config.depth, config.hidden_dim))
+        # Per-channel Lanczos truncate(x) bypass gate: sigmoid(2.0) ~ 0.88 near baseline
+        self.trunc_logit = nn.Parameter(torch.full((config.out_channels,), 2.0))
         self.final_layer = FinalLayer(config)
 
         # spatial noise: one projection per scale
@@ -339,6 +395,17 @@ class Model(nn.Module):
 
             init_xavier(block.adaln[0])
             init_zero(block.adaln[2])
+            nn.init.zeros_(block.attn.attn_gate.weight)
+            nn.init.constant_(block.attn.attn_gate.bias, 2.0)
+            if block.pit_gate is not None:
+                g = block.pit_gate
+                nn.init.orthogonal_(
+                    g.w1.weight, gain=math.sqrt(g.w1.out_features / g.w1.in_features)
+                )
+                nn.init.orthogonal_(
+                    g.w2.weight, gain=math.sqrt(g.w2.out_features / g.w2.in_features)
+                )
+                nn.init.zeros_(g.w3.weight)
 
         init_xavier(self.final_layer.adaln[0])
         init_zero(self.final_layer.adaln[2])
@@ -367,20 +434,45 @@ class Model(nn.Module):
         eps[batch - null :] = 0
         return resize(eps, (h, w)).flatten(2).transpose(1, 2)
 
-    def forward(self, x, null: int = 0) -> torch.Tensor:
-        x = self.x_embedder(x).float()
-        z = torch.randn(x.shape[0], self.config.noise_dim, device=x.device)
+    def forward(
+        self,
+        x: torch.Tensor,
+        x_raw: torch.Tensor,
+        x_trunc: torch.Tensor,
+        null: int = 0,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        with torch.autocast("cuda", enabled=False):
+            tw = torch.sigmoid(self.trunc_logit).view(1, -1, 1, 1)
+            x_base = torch.lerp(x_raw.float(), x_trunc.float(), tw)
+
+        h = self.x_embedder(x).float()
+        z = torch.randn(h.shape[0], self.config.noise_dim, device=h.device)
         z[z.size(0) - null :] = 0
         z = F.silu(self.noise_embedder(z))
-        x = x + sum(
-            linear(self.level_eps(k, x.size(0), null, x.device))
+        h = h + sum(
+            linear(self.level_eps(k, h.size(0), null, h.device))
             for k, linear in enumerate(self.level_noise)
         )
+        skip_in = h
 
-        for block in self.blocks:
-            x = block(x, z, self.rope)
+        half = self.config.depth // 2
+        enc_feats: list[torch.Tensor] = []
+        v0: torch.Tensor | None = None
+        for i, block in enumerate(self.blocks):
+            if i > 0:
+                lx = self.x0_lam_x[i].to(dtype=h.dtype).view(1, 1, -1)
+                l0 = self.x0_lam_0[i].to(dtype=h.dtype).view(1, 1, -1)
+                h = lx * h + l0 * skip_in
+            if i >= half:
+                j = self.config.depth - 1 - i
+                h = h + self.unet_gates[j].to(dtype=h.dtype).view(1, 1, -1) * enc_feats[j]
+            h, v_raw = block(h, z, self.rope, skip=skip_in, v0=v0)
+            if i == 0:
+                v0 = v_raw
+            if i < half:
+                enc_feats.append(h)
 
-        return self.unpatchify(self.final_layer(x, z))
+        return self.unpatchify(self.final_layer(h, z)), x_base
 
 
 # ---------------------------------------------------------------------------
@@ -465,22 +557,27 @@ def stats() -> tuple[torch.Tensor, ...]:
 @cache
 def loss_weights(h: int, k: int) -> torch.Tensor:
     surface = {
-        "2m_temperature": 1.0,
-        "10m_u_component_of_wind": 0.1,
-        "10m_v_component_of_wind": 0.1,
-        "mean_sea_level_pressure": 1.0,
+        "2m_temperature": 1.5,
+        "10m_u_component_of_wind": 0.2,
+        "10m_v_component_of_wind": 0.2,
+        "mean_sea_level_pressure": 0.6,
     }
-    winds = {"u_component_of_wind", "v_component_of_wind"}
-    # pressure levels: 4x overall, sqrt(p) across levels, and 2x the winds
-    total = sum(max((lvl / 1000) ** 0.5, 0.2) for lvl in PRESSURE_LEVELS)
+    total_13 = sum(max((lvl / 1000) ** 0.5, 0.2) for lvl in PRESSURE_LEVELS)
+    total_q = sum(
+        max((lvl / 1000) ** 0.5, 0.2) for lvl in PRESSURE_LEVELS if lvl >= 400
+    )
+    var_scale = {
+        "geopotential": (4.0, total_13),
+        "u_component_of_wind": (8.0, total_13),
+        "v_component_of_wind": (8.0, total_13),
+        "temperature": (5.0, total_13),
+        "specific_humidity": (4.5, total_q),
+    }
     w = torch.tensor(
         [
             surface[v]
             if lvl is None
-            else 4.0
-            * (2.0 if v in winds else 1.0)
-            * max((lvl / 1000) ** 0.5, 0.2)
-            / total
+            else var_scale[v][0] * max((lvl / 1000) ** 0.5, 0.2) / var_scale[v][1]
             for v, lvl in VARIABLES
         ]
     ).view(1, -1, 1, 1)
@@ -514,33 +611,49 @@ def fair_es(pred: torch.Tensor, target: torch.Tensor, k: int) -> torch.Tensor:
     return q[:m].mean(0) - q[m:].sum(0) / max(m * (m - 1), 1)  # (n, C, H-k+1, W)
 
 
-def forward_loss(net, prev, x, y, y2, f, f2, ensembles: int, roll: bool):
+def synoptic_es(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    """4x-pooled (16x32) synoptic-scale k=3 patched Energy Score."""
+    m, n, _, h, _ = pred.shape
+    p_lo = F.avg_pool2d(pred.float().flatten(0, 1), 4, 4).unflatten(0, (m, n))
+    t_lo = F.avg_pool2d(target.float(), 4, 4)
+    return (loss_weights(h // 4, 3) * fair_es(p_lo, t_lo, 3)).sum(dim=1).mean()
+
+
+def forward_loss(net, prev, x, y, y2, f, f2, ensembles: int, roll: bool, syn_w: float):
     mean, std, r_std = stats()
     n, k = y.size(0) // 8, 3
     p, d = 3 * n, 2 * n
-    x, y, f = x[: p + d], y[: p + d], f[: p + d]
+    x, y, f = x[: p + d].clone(), y[: p + d], f[: p + d]
     x[p + n :] += 0.3 * r_std * torch.randn_like(x[p + n :])
+    x_in = torch.cat([x[:p].repeat(ensembles, 1, 1, 1), x[p:]])
     cond = torch.cat([(x - mean) / std, f, (x - prev[: p + d]) / r_std], 1)
     cond = torch.cat([cond[:p].repeat(ensembles, 1, 1, 1), cond[p:]])
+    x_tr = truncate(x_in)
     with autocast("cuda", dtype=torch.bfloat16):
-        pred = net(cond, null=d)
-    # Field Truncation AIFS-CRPS (arxiv.org/abs/2412.15832)
-    target, w = (y - truncate(x)) / r_std, loss_weights(y.size(-2), k)
-    s = pred[: ensembles * p].unflatten(0, (ensembles, p))  # (E, n, C, H, W)
-    es = (w * fair_es(s, target[:p], k)).sum(dim=1).mean()
-    mae = (w * fair_es(pred[ensembles * p :][None], target[p:], k)).sum(dim=1).mean()
+        pred, x_base = net(cond, x_in, x_tr, null=d)
+    pred_phys = x_base.float() + pred.float() * r_std
+    pred_norm = pred_phys / r_std
+    w = loss_weights(y.size(-2), k)
+    s = pred_norm[: ensembles * p].unflatten(0, (ensembles, p))  # (E, p, C, H, W)
+    es = (w * fair_es(s, y[:p] / r_std, k)).sum(dim=1).mean()
+    if syn_w > 0.0:
+        es = es + syn_w * synoptic_es(s, y[:p] / r_std)
+    mae = (w * fair_es(pred_norm[ensembles * p :][None], y[p:] / r_std, k)).sum(dim=1).mean()
     if roll:
         m = 2 * n
-        x2 = (truncate(x[:m]) + s[:, :m] * r_std).flatten(0, 1)
+        x2 = pred_phys[: ensembles * p].unflatten(0, (ensembles, p))[:, :m].flatten(0, 1)
         x2 = torch.cat([x2[:, :HUMIDITY], F.softplus(x2[:, HUMIDITY:], beta=1e8)], 1)
         x1 = x[:m].repeat(ensembles, 1, 1, 1)  # the true first state
         f2 = f2[:m].repeat(ensembles, 1, 1, 1)
-        cond = torch.cat([(x2 - mean) / std, f2, (x2 - x1) / r_std], 1)
+        cond2 = torch.cat([(x2 - mean) / std, f2, (x2 - x1) / r_std], 1)
+        x2_tr = truncate(x2)
         with autocast("cuda", dtype=torch.bfloat16):
-            pred = net(cond)
-        pred = (pred + truncate(x2) / r_std).unflatten(0, (ensembles, m))
-        es2 = fair_es(pred, y2[:m] / r_std, k)
-        es = (p * es + m * (w * es2).sum(dim=1).mean()) / (p + m)
+            pred2, xb2 = net(cond2, x2, x2_tr)
+        p2 = ((xb2.float() + pred2.float() * r_std) / r_std).unflatten(0, (ensembles, m))
+        es2 = (w * fair_es(p2, y2[:m] / r_std, k)).sum(dim=1).mean()
+        if syn_w > 0.0:
+            es2 = es2 + syn_w * synoptic_es(p2, y2[:m] / r_std)
+        es = (p * es + m * es2) / (p + m)
     return (es + mae) / 2, es
 
 
@@ -562,9 +675,11 @@ def validate(netp, loader, ds: ERA5Rollout, members: int, step: int) -> None:
 
 def advance(net, x, f, prev) -> torch.Tensor:
     mean, std, r_std = stats()
+    cond = torch.cat([(x - mean) / std, f, (x - prev) / r_std], 1)
+    x_tr = truncate(x)
     with autocast("cuda", dtype=torch.bfloat16):
-        r = net(torch.cat([(x - mean) / std, f, (x - prev) / r_std], 1))
-    y = truncate(x) + r * r_std
+        r, x_base = net(cond, x, x_tr)
+    y = x_base.float() + r.float() * r_std
     return torch.cat([y[:, :HUMIDITY], F.softplus(y[:, HUMIDITY:], beta=1e8)], 1)
 
 
@@ -587,7 +702,7 @@ class Stepper:
             assert x.size(1) == 2 * len(VARIABLES), (
                 "first input needs its previous state"
             )
-            prev, x = x.chunk(2, dim=1)
+            prev, x = (t.contiguous() for t in x.chunk(2, dim=1))
         y = advance(self.net, x, f, prev)
         self.last = (x, y)
         return y
@@ -665,6 +780,7 @@ def main(args):
 
     decay = round(args.decay * args.steps)
     rollout = round(args.rollout * args.steps)
+    ema_start = args.steps - decay
     val_every = args.steps if args.val_every < 0 else args.val_every
 
     def lr_lambda(step: int) -> float:  # warmup-stable-decay
@@ -690,7 +806,9 @@ def main(args):
         for i, batch in enumerate(batches, 1):
             net.require_backward_grad_sync = i == args.gas  # ty: ignore[invalid-assignment]
             batch = [t.cuda(non_blocking=True) for t in batch]
-            total, es = forward_loss(net, *batch, args.ensembles, roll)
+            total, es = forward_loss(
+                net, *batch, args.ensembles, roll, args.synoptic_weight
+            )
             (total / args.gas).backward()
             loss += es.detach() / args.gas
         gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_norm)
@@ -709,10 +827,21 @@ def main(args):
     torch.manual_seed(args.seed + rank)
 
     # train
+    ema_params: list[torch.Tensor] | None = None
     train_time, t0 = 0.0, time.perf_counter()
     for step in range(1, args.steps + 1):
         loss, gnorm = train_step(next(batches), step > args.steps - rollout)
         scheduler.step()
+        if args.ema_decay > 0.0 and step >= ema_start:
+            with torch.no_grad():
+                if ema_params is None:
+                    ema_params = [p.detach().clone() for p in model.parameters()]
+                else:
+                    n_ema = step - ema_start
+                    d_eff = min(args.ema_decay, (1.0 + n_ema) / (10.0 + n_ema))
+                    torch._foreach_lerp_(
+                        ema_params, [p.detach() for p in model.parameters()], 1.0 - d_eff
+                    )
         torch.cuda.synchronize()
         t1 = time.perf_counter()
         train_time, t0 = train_time + t1 - t0, t1
@@ -732,6 +861,13 @@ def main(args):
         if step % val_every == 0:
             validate(netp, val_loader, val_ds, args.val_ensemble, step)
             t0 = time.perf_counter()
+
+    # Copy cooldown EMA weights into the single final checkpoint for eval
+    if ema_params is not None:
+        with torch.no_grad():
+            for p, ep in zip(model.parameters(), ema_params):
+                p.copy_(ep)
+        netp.last = None
 
     # final eval
     mem = torch.cuda.max_memory_allocated() >> 20
